@@ -1,0 +1,6 @@
+{
+  "name": "KojaQom | کجاقم",
+  "description": "پلتفرم جامع کشف مکان‌ها، جاذبه‌ها، کسب‌وکارها و راهنمای گردشگری و خدمات شهری قم همراه با پوسته اختصاصی و افزونه مدیریت یکپارچه وردپرس",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
