@@ -1,0 +1,27 @@
+/*
+Theme Name: KojaQom | کجاقم
+Theme URI: https://kojaqom.ir
+Author: KojaQom Engineering Team
+Author URI: https://kojaqom.ir
+Description: پوسته اختصاصی، مستقل و تمام‌راست‌چین (RTL) وردپرس همراه با فونت محلی وزیرمتن، نقشه محلی Leaflet با پین طلایی VIP، سئو JSON-LD، گالری تصاویر و ویرایشگر کامل صفحات نمایشی.
+Version: 2.3.0
+Requires at least: 6.4
+Tested up to: 6.7
+Requires PHP: 8.1
+License: GNU General Public License v2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Text Domain: kojaqom
+Tags: rtl-language-support, directory, tourism, custom-logo, custom-menu, featured-images, full-width-template
+*/
+
+:root {
+  --kq-primary: #0f766e;
+  --kq-primary-dark: #115e59;
+  --kq-accent: #f59e0b;
+  --kq-bg: #f8fafc;
+  --kq-surface: #ffffff;
+  --kq-border: #e2e8f0;
+  --kq-text: #0f172a;
+  --kq-muted: #64748b;
+  --kq-radius: 16px;
+}

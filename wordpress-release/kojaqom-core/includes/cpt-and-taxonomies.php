@@ -1,0 +1,391 @@
+<?php
+/**
+ * Custom Post Types (Place, Event, Article) and Taxonomies (Category, Neighborhood, Amenity).
+ *
+ * @package KojaQomCore
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Register CPTs and taxonomies.
+ */
+function kojaqom_core_register_cpts_and_taxonomies(): void {
+	// 1. Place CPT.
+	register_post_type(
+		'kojaqom_place',
+		array(
+			'labels'       => array(
+				'name'               => 'مکان‌ها و کسب‌وکارها',
+				'singular_name'      => 'مکان',
+				'add_new'            => 'افزودن مکان جدید',
+				'add_new_item'       => 'افزودن مکان جدید به قم',
+				'edit_item'          => 'ویرایش اطلاعات مکان',
+				'new_item'           => 'مکان جدید',
+				'view_item'          => 'مشاهده مکان',
+				'search_items'       => 'جستجو در مکان‌ها',
+				'not_found'          => 'مکانی یافت نشد.',
+				'menu_name'          => 'مکان‌های قم',
+			),
+			'public'       => true,
+			'has_archive'  => 'places',
+			'rewrite'      => array( 'slug' => 'place', 'with_front' => false ),
+			'show_in_rest' => true,
+			'menu_icon'    => 'dashicons-location-alt',
+			'supports'     => array( 'title', 'editor', 'excerpt', 'thumbnail', 'comments', 'author' ),
+		)
+	);
+
+	// 2. Event CPT.
+	register_post_type(
+		'kojaqom_event',
+		array(
+			'labels'       => array(
+				'name'          => 'رویدادهای قم',
+				'singular_name' => 'رویداد',
+				'add_new'       => 'افزودن رویداد',
+				'add_new_item'  => 'افزودن رویداد شهری جدید',
+				'edit_item'     => 'ویرایش رویداد',
+				'view_item'     => 'مشاهده رویداد',
+				'search_items'  => 'جستجو در رویدادها',
+				'menu_name'     => 'رویدادها',
+			),
+			'public'       => true,
+			'has_archive'  => 'events',
+			'rewrite'      => array( 'slug' => 'event', 'with_front' => false ),
+			'show_in_rest' => true,
+			'menu_icon'    => 'dashicons-calendar-alt',
+			'supports'     => array( 'title', 'editor', 'excerpt', 'thumbnail' ),
+		)
+	);
+
+	// 3. Article / City Guide CPT.
+	register_post_type(
+		'kojaqom_article',
+		array(
+			'labels'       => array(
+				'name'          => 'راهنماها و مقالات قم',
+				'singular_name' => 'مقاله راهنما',
+				'add_new'       => 'افزودن راهنما',
+				'add_new_item'  => 'نگارش راهنمای شهری جدید',
+				'edit_item'     => 'ویرایش مقاله',
+				'view_item'     => 'مطالعه مقاله',
+				'search_items'  => 'جستجو در راهنماها',
+				'menu_name'     => 'مجله و راهنما',
+			),
+			'public'       => true,
+			'has_archive'  => 'guides',
+			'rewrite'      => array( 'slug' => 'guide', 'with_front' => false ),
+			'show_in_rest' => true,
+			'menu_icon'    => 'dashicons-book-alt',
+			'supports'     => array( 'title', 'editor', 'excerpt', 'thumbnail', 'author' ),
+		)
+	);
+
+	// Taxonomies.
+	register_taxonomy(
+		'place_category',
+		array( 'kojaqom_place' ),
+		array(
+			'labels'       => array(
+				'name'          => 'دسته‌بندی مکان‌ها',
+				'singular_name' => 'دسته‌بندی',
+				'add_new_item'  => 'افزودن دسته‌بندی جدید',
+			),
+			'hierarchical' => true,
+			'public'       => true,
+			'show_in_rest' => true,
+			'rewrite'      => array( 'slug' => 'category-place', 'with_front' => false ),
+		)
+	);
+
+	register_taxonomy(
+		'place_neighborhood',
+		array( 'kojaqom_place', 'kojaqom_event', 'kojaqom_article' ),
+		array(
+			'labels'       => array(
+				'name'          => 'محله‌های قم',
+				'singular_name' => 'محله',
+				'add_new_item'  => 'افزودن محله جدید',
+			),
+			'hierarchical' => false,
+			'public'       => true,
+			'show_in_rest' => true,
+			'rewrite'      => array( 'slug' => 'neighborhood', 'with_front' => false ),
+		)
+	);
+
+	register_taxonomy(
+		'place_amenity',
+		array( 'kojaqom_place' ),
+		array(
+			'labels'       => array(
+				'name'          => 'امکانات و ویژگی‌ها',
+				'singular_name' => 'امکانات',
+				'add_new_item'  => 'افزودن ویژگی جدید',
+			),
+			'hierarchical' => false,
+			'public'       => true,
+			'show_in_rest' => true,
+			'rewrite'      => array( 'slug' => 'amenity', 'with_front' => false ),
+		)
+	);
+}
+add_action( 'init', 'kojaqom_core_register_cpts_and_taxonomies' );
+
+/**
+ * Dynamic filtering for Explore archive (`kojaqom_place`) and taxonomy archives.
+ */
+add_action(
+	'pre_get_posts',
+	static function ( WP_Query $query ): void {
+		if ( is_admin() || ! $query->is_main_query() ) {
+			return;
+		}
+
+		if ( $query->is_post_type_archive( 'kojaqom_event' ) ) {
+			$ev_status = isset( $_GET['event_status'] ) ? sanitize_key( wp_unslash( $_GET['event_status'] ) ) : '';
+			$ev_meta   = array(
+				'kq_ev_date' => array(
+					'relation'    => 'OR',
+					'kq_ed_val'   => array(
+						'key'     => '_kojaqom_event_date',
+						'compare' => 'EXISTS',
+					),
+					'kq_ed_nil'   => array(
+						'key'     => '_kojaqom_event_date',
+						'compare' => 'NOT EXISTS',
+					),
+				),
+			);
+			if ( in_array( $ev_status, array( 'upcoming', 'ongoing', 'ended' ), true ) ) {
+				$ev_meta['relation'] = 'AND';
+				$ev_meta[]           = array(
+					'key'   => '_kojaqom_event_status',
+					'value' => $ev_status,
+				);
+			}
+			$query->set( 'meta_query', $ev_meta );
+			$query->set( 'orderby', array( 'kq_ed_val' => 'DESC', 'date' => 'DESC' ) );
+			$query->set( 'posts_per_page', 12 );
+			return;
+		}
+
+		if ( ! ( $query->is_post_type_archive( 'kojaqom_place' ) || $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) ) ) ) {
+			return;
+		}
+
+		$existing_tax  = $query->get( 'tax_query' );
+		$tax_query     = is_array( $existing_tax ) ? $existing_tax : array();
+		$existing_meta = $query->get( 'meta_query' );
+		$meta_query    = is_array( $existing_meta ) ? $existing_meta : array();
+
+		if ( ! empty( $_GET['q'] ) ) {
+			$query->set( 's', sanitize_text_field( wp_unslash( $_GET['q'] ) ) );
+		}
+
+		// Use dedicated `place_cat` param to avoid collision with WordPress reserved `cat` query var.
+		$cat_slug = '';
+		if ( ! empty( $_GET['place_cat'] ) ) {
+			$cat_slug = sanitize_title( wp_unslash( $_GET['place_cat'] ) );
+		} elseif ( ! empty( $_GET['category'] ) ) {
+			$cat_slug = sanitize_title( wp_unslash( $_GET['category'] ) );
+		}
+		if ( '' !== $cat_slug ) {
+			$tax_query[] = array(
+				'taxonomy' => 'place_category',
+				'field'    => 'slug',
+				'terms'    => $cat_slug,
+			);
+		}
+
+		if ( ! empty( $_GET['neighborhood'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'place_neighborhood',
+				'field'    => 'slug',
+				'terms'    => sanitize_title( wp_unslash( $_GET['neighborhood'] ) ),
+			);
+		}
+
+		if ( ! empty( $_GET['amenity'] ) ) {
+			$tax_query[] = array(
+				'taxonomy' => 'place_amenity',
+				'field'    => 'slug',
+				'terms'    => sanitize_title( wp_unslash( $_GET['amenity'] ) ),
+			);
+		}
+
+		if ( ! empty( $_GET['place_type'] ) ) {
+			$ptype = sanitize_key( wp_unslash( $_GET['place_type'] ) );
+			if ( in_array( $ptype, array( 'landmark', 'business', 'service' ), true ) ) {
+				$meta_query[] = array(
+					'key'   => '_kojaqom_place_type',
+					'value' => $ptype,
+				);
+			}
+		}
+
+		if ( ! empty( $_GET['price'] ) ) {
+			$price = sanitize_key( wp_unslash( $_GET['price'] ) );
+			if ( in_array( $price, array( 'economic', 'moderate', 'upscale', 'luxury' ), true ) ) {
+				$meta_query[] = array(
+					'key'   => '_kojaqom_price_level',
+					'value' => $price,
+				);
+			}
+		}
+
+		if ( ! empty( $_GET['promoted'] ) ) {
+			$meta_query[] = array(
+				'key'   => '_kojaqom_is_promoted',
+				'value' => '1',
+			);
+		}
+
+		if ( ! empty( $_GET['open_now'] ) && function_exists( 'kojaqom_core_is_place_open_now' ) ) {
+			$open_tax_query = $tax_query;
+			if ( $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) ) ) {
+				$queried_term = $query->get_queried_object();
+				if ( $queried_term instanceof WP_Term ) {
+					$open_tax_query[] = array(
+						'taxonomy' => $queried_term->taxonomy,
+						'field'    => 'term_id',
+						'terms'    => array( (int) $queried_term->term_id ),
+					);
+				}
+			}
+			if ( count( $open_tax_query ) > 1 && empty( $open_tax_query['relation'] ) ) {
+				$open_tax_query['relation'] = 'AND';
+			}
+
+			$open_args = array(
+				'post_type'              => 'kojaqom_place',
+				'post_status'            => 'publish',
+				'posts_per_page'         => -1,
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'update_post_meta_cache' => true,
+			);
+			if ( ! empty( $open_tax_query ) ) {
+				$open_args['tax_query'] = $open_tax_query;
+			}
+			if ( ! empty( $meta_query ) ) {
+				$open_args['meta_query'] = $meta_query;
+			}
+
+			$all_ids  = get_posts( $open_args );
+			$open_ids = array();
+			foreach ( $all_ids as $cand_id ) {
+				if ( kojaqom_core_is_place_open_now( (int) $cand_id ) ) {
+					$open_ids[] = (int) $cand_id;
+				}
+			}
+			$existing_in = (array) $query->get( 'post__in' );
+			if ( ! empty( $existing_in ) ) {
+				$open_ids = array_values( array_intersect( array_map( 'intval', $existing_in ), $open_ids ) );
+			}
+			$query->set( 'post__in', ! empty( $open_ids ) ? $open_ids : array( 0 ) );
+		}
+
+		if ( ! empty( $tax_query ) ) {
+			if ( count( $tax_query ) > 1 && empty( $tax_query['relation'] ) ) {
+				$tax_query['relation'] = 'AND';
+			}
+			$query->set( 'tax_query', $tax_query );
+		}
+
+		// Use LEFT-JOIN-compatible EXISTS/NOT EXISTS clauses so places without meta keys are never dropped.
+		$sort = ! empty( $_GET['sort'] ) ? sanitize_key( wp_unslash( $_GET['sort'] ) ) : 'featured';
+		if ( 'rating' === $sort ) {
+			$meta_query['kq_rating_sort'] = array(
+				'relation' => 'OR',
+				'kq_r_val' => array(
+					'key'     => '_kojaqom_rating',
+					'compare' => 'EXISTS',
+					'type'    => 'DECIMAL(3,2)',
+				),
+				'kq_r_nil' => array(
+					'key'     => '_kojaqom_rating',
+					'compare' => 'NOT EXISTS',
+				),
+			);
+			$query->set( 'orderby', array( 'kq_r_val' => 'DESC', 'date' => 'DESC' ) );
+		} elseif ( 'newest' === $sort ) {
+			$query->set( 'orderby', 'date' );
+			$query->set( 'order', 'DESC' );
+		} else {
+			$meta_query['kq_feat_sort'] = array(
+				'relation' => 'OR',
+				'kq_f_val' => array(
+					'key'     => '_kojaqom_is_featured',
+					'compare' => 'EXISTS',
+					'type'    => 'NUMERIC',
+				),
+				'kq_f_nil' => array(
+					'key'     => '_kojaqom_is_featured',
+					'compare' => 'NOT EXISTS',
+				),
+			);
+			$query->set( 'orderby', array( 'kq_f_val' => 'DESC', 'date' => 'DESC' ) );
+		}
+
+		if ( ! empty( $meta_query ) ) {
+			if ( count( $meta_query ) > 1 && empty( $meta_query['relation'] ) ) {
+				$meta_query['relation'] = 'AND';
+			}
+			$query->set( 'meta_query', $meta_query );
+		}
+
+		$query->set( 'posts_per_page', 12 );
+	}
+);
+
+/**
+ * Clean up orphaned geo rows & end active campaigns when a Place is deleted or trashed.
+ */
+add_action(
+	'before_delete_post',
+	static function ( int $post_id ): void {
+		if ( 'kojaqom_place' !== get_post_type( $post_id ) || ! function_exists( 'kojaqom_get_tables' ) ) {
+			return;
+		}
+		global $wpdb;
+		$t = kojaqom_get_tables();
+		$wpdb->delete( $t['place_geo'], array( 'place_id' => $post_id ), array( '%d' ) );
+		$wpdb->update(
+			$t['campaigns'],
+			array( 'status' => 'ended' ),
+			array( 'place_id' => $post_id, 'status' => 'active' ),
+			array( '%s' ),
+			array( '%d', '%s' )
+		);
+	}
+);
+
+add_action(
+	'wp_trash_post',
+	static function ( int $post_id ): void {
+		if ( 'kojaqom_place' !== get_post_type( $post_id ) || ! function_exists( 'kojaqom_get_tables' ) ) {
+			return;
+		}
+		global $wpdb;
+		$t = kojaqom_get_tables();
+		$wpdb->update(
+			$t['place_geo'],
+			array( 'is_promoted' => 0, 'is_featured' => 0 ),
+			array( 'place_id' => $post_id ),
+			array( '%d', '%d' ),
+			array( '%d' )
+		);
+		$wpdb->update(
+			$t['campaigns'],
+			array( 'status' => 'paused' ),
+			array( 'place_id' => $post_id, 'status' => 'active' ),
+			array( '%s' ),
+			array( '%d', '%s' )
+		);
+	}
+);
