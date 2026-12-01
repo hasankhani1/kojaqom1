@@ -225,6 +225,7 @@ add_action(
 		} elseif ( is_singular( 'kojaqom_event' ) ) {
 			$eid       = get_the_ID();
 			$ev_date   = (string) get_post_meta( $eid, '_kojaqom_event_date', true );
+			$ev_status = (string) get_post_meta( $eid, '_kojaqom_event_status', true );
 			$start_iso = preg_match( '/^\d{4}-\d{2}-\d{2}/', $ev_date ) ? $ev_date : get_the_date( 'c', $eid );
 			$schema    = array(
 				'@context'    => 'https://schema.org',
@@ -234,7 +235,6 @@ add_action(
 				'url'         => get_permalink( $eid ),
 				'image'       => $og_img,
 				'startDate'   => $start_iso,
-				'eventStatus' => 'https://schema.org/EventScheduled',
 				'location'    => array(
 					'@type' => 'Place',
 					'name'  => (string) get_post_meta( $eid, '_kojaqom_event_location', true ) ?: 'قم',
@@ -245,6 +245,11 @@ add_action(
 					),
 				),
 			);
+			if ( 'ended' !== $ev_status ) {
+				$schema['eventStatus'] = 'https://schema.org/EventScheduled';
+			} else {
+				$schema['endDate'] = $start_iso;
+			}
 		} elseif ( is_singular( 'kojaqom_article' ) ) {
 			$aid    = get_the_ID();
 			$schema = array(

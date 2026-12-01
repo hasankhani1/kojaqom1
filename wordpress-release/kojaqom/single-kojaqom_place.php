@@ -248,6 +248,7 @@ while ( have_posts() ) :
 						<label>توضیحات اصلاحی</label>
 						<textarea name="details" rows="3" class="kq-input" required></textarea>
 					</div>
+					<?php if ( function_exists( 'kojaqom_render_turnstile_widget' ) ) { kojaqom_render_turnstile_widget(); } ?>
 					<div class="kq-action-row">
 						<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_submit_btn', 'ارسال گزارش' ) ); ?></button>
 						<button type="button" class="kq-btn kq-btn-outline" data-kq-close-report><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_close_btn', 'بستن' ) ); ?></button>
@@ -277,6 +278,7 @@ while ( have_posts() ) :
 							<label>توضیحات یا شماره جواز / لینک رسمی (اختیاری)</label>
 							<textarea name="notes" rows="3" class="kq-input"></textarea>
 						</div>
+						<?php if ( function_exists( 'kojaqom_render_turnstile_widget' ) ) { kojaqom_render_turnstile_widget(); } ?>
 						<div class="kq-action-row">
 							<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_submit_btn', 'ارسال درخواست مالکیت' ) ); ?></button>
 							<button type="button" class="kq-btn kq-btn-outline" data-kq-close-claim><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_close_btn', 'بستن' ) ); ?></button>

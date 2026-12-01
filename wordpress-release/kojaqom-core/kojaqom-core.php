@@ -197,6 +197,8 @@ function kojaqom_get_site_settings(): array {
 		'melipayamak_body_id_ticket'  => '',
 		'melipayamak_body_id_lead'    => '',
 		'melipayamak_body_id_expiry'  => '',
+		'turnstile_site_key'          => '',
+		'turnstile_secret_key'        => '',
 	);
 
 	$saved = get_option( 'kojaqom_site_settings', array() );
@@ -243,6 +245,11 @@ function kojaqom_label( string $group, string $key ): string {
 			'low'    => 'عادی',
 			'medium' => 'متوسط',
 			'high'   => 'فوری',
+		),
+		'task_status'     => array(
+			'new'         => 'جدید',
+			'in_progress' => 'در حال انجام',
+			'done'        => 'انجام‌شده',
 		),
 		'campaign_status' => array(
 			'active' => 'فعال',

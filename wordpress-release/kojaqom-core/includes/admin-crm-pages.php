@@ -1,6 +1,6 @@
 <?php
 /**
- * Complete WordPress Admin CRM Suite (v2.2.0 — 10 operational subpages):
+ * Complete WordPress Admin CRM Suite (v2.3.0 — 10 operational subpages):
  * 1. Dashboard Overview
  * 2. Leads & Pipeline (search, filter, pagination, collapsible CRM editor, 1-click publish + auto portal account)
  * 3. Business Owners & Branches (search, pagination for both owners & branches, full edit/sync, safe orphan cleanup)
@@ -276,6 +276,8 @@ add_action(
 				'melipayamak_body_id_ticket'  => preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['melipayamak_body_id_ticket'] ?? '' ) ) ),
 				'melipayamak_body_id_lead'    => preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['melipayamak_body_id_lead'] ?? '' ) ) ),
 				'melipayamak_body_id_expiry'  => preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['melipayamak_body_id_expiry'] ?? '' ) ) ),
+				'turnstile_site_key'          => sanitize_text_field( wp_unslash( $_POST['turnstile_site_key'] ?? '' ) ),
+				'turnstile_secret_key'        => $resolve_secret( 'turnstile_secret_key', 'clear_turnstile_secret_key' ),
 			);
 
 			update_option( 'kojaqom_site_settings', $updated );
@@ -561,6 +563,45 @@ add_action(
 					);
 				}
 				set_transient( 'kojaqom_admin_notice', 'سرنخ مورد نظر حذف شد.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-leads' ) );
+			exit;
+		}
+
+		// 4c. Bulk Lead Operations.
+		if ( 'bulk_leads' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_leads' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_bulk_leads_nonce' );
+			$bulk_op  = sanitize_key( wp_unslash( $_POST['bulk_op'] ?? '' ) );
+			$raw_ids  = isset( $_POST['lead_ids'] ) && is_array( $_POST['lead_ids'] ) ? $_POST['lead_ids'] : array();
+			$lead_ids = array_values( array_unique( array_filter( array_map( 'absint', $raw_ids ) ) ) );
+			if ( ! empty( $lead_ids ) && in_array( $bulk_op, array( 'set_contacted', 'set_rejected', 'delete_selected' ), true ) ) {
+				$ph = implode( ',', array_fill( 0, count( $lead_ids ), '%d' ) );
+				if ( 'delete_selected' === $bulk_op ) {
+					$wpdb->query( $wpdb->prepare( "DELETE FROM {$t['leads']} WHERE id IN ({$ph})", ...$lead_ids ) );
+					$notice = sprintf( '%d سرنخ انتخاب‌شده حذف شد.', count( $lead_ids ) );
+				} elseif ( 'set_contacted' === $bulk_op ) {
+					$args = array_merge( array( 'contacted', current_time( 'mysql' ) ), $lead_ids );
+					$wpdb->query( $wpdb->prepare( "UPDATE {$t['leads']} SET crm_stage = %s, updated_at = %s WHERE id IN ({$ph})", ...$args ) );
+					$notice = sprintf( 'مرحله %d سرنخ به «تماس گرفته شد» تغییر یافت.', count( $lead_ids ) );
+				} else {
+					$args = array_merge( array( 'rejected', 'rejected', current_time( 'mysql' ) ), $lead_ids );
+					$wpdb->query( $wpdb->prepare( "UPDATE {$t['leads']} SET status = %s, crm_stage = %s, updated_at = %s WHERE id IN ({$ph})", ...$args ) );
+					$notice = sprintf( '%d سرنخ انتخاب‌شده به وضعیت «رد شده» منتقل شد.', count( $lead_ids ) );
+				}
+				if ( function_exists( 'kojaqom_log_system_event' ) ) {
+					kojaqom_log_system_event(
+						array(
+							'log_type'  => 'audit',
+							'event_key' => 'lead.bulk_' . $bulk_op,
+							'status'    => 'info',
+							'summary'   => $notice,
+						)
+					);
+				}
+				set_transient( 'kojaqom_admin_notice', $notice, 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-leads' ) );
 			exit;
@@ -987,7 +1028,7 @@ add_action(
 			exit;
 		}
 
-		// 9. Create / Toggle / Delete CRM Task & Mark Communications Read.
+		// 9. Create / Toggle / Bulk / Delete CRM Task & Mark Communications Read.
 		if ( 'create_task' === $action ) {
 			if ( ! current_user_can( 'kojaqom_manage_tasks' ) ) {
 				wp_die( 'دسترسی غیرمجاز' );
@@ -996,21 +1037,53 @@ add_action(
 			$title = sanitize_text_field( wp_unslash( $_POST['title'] ?? '' ) );
 			if ( '' !== $title ) {
 				$prio         = sanitize_key( wp_unslash( $_POST['priority'] ?? 'medium' ) );
+				$task_st      = sanitize_key( wp_unslash( $_POST['status'] ?? 'new' ) );
+				if ( ! in_array( $task_st, array( 'new', 'in_progress', 'done' ), true ) ) {
+					$task_st = 'new';
+				}
+				$target_ref  = sanitize_text_field( wp_unslash( $_POST['target_ref'] ?? '' ) );
+				$target_type = null;
+				$target_id   = null;
+				$target_name = null;
+				if ( preg_match( '/^(lead|owner):(\d+)$/', $target_ref, $m ) ) {
+					$t_type = $m[1];
+					$t_id   = absint( $m[2] );
+					if ( $t_id > 0 ) {
+						if ( 'lead' === $t_type ) {
+							$lr = $wpdb->get_row( $wpdb->prepare( "SELECT business_name FROM {$t['leads']} WHERE id = %d", $t_id ) );
+							if ( $lr ) {
+								$target_type = 'lead';
+								$target_id   = $t_id;
+								$target_name = 'سرنخ: ' . (string) $lr->business_name;
+							}
+						} elseif ( 'owner' === $t_type ) {
+							$or = $wpdb->get_row( $wpdb->prepare( "SELECT name, brand_name FROM {$t['owners']} WHERE id = %d", $t_id ) );
+							if ( $or ) {
+								$target_type = 'owner';
+								$target_id   = $t_id;
+								$target_name = 'مالک: ' . (string) ( $or->brand_name ?: $or->name );
+							}
+						}
+					}
+				}
 				$cur_user     = wp_get_current_user();
 				$primary_role = ! empty( $cur_user->roles ) ? sanitize_key( (string) reset( $cur_user->roles ) ) : 'kojaqom_crm_manager';
 				$wpdb->insert(
 					$t['tasks'],
 					array(
 						'title'         => $title,
+						'target_type'   => $target_type,
+						'target_id'     => $target_id,
+						'target_name'   => $target_name,
 						'assignee_name' => sanitize_text_field( wp_unslash( $_POST['assignee_name'] ?? $cur_user->display_name ) ),
 						'assignee_role' => $primary_role,
 						'due_date'      => sanitize_text_field( wp_unslash( $_POST['due_date'] ?? wp_date( 'Y-m-d' ) ) ),
 						'priority'      => in_array( $prio, array( 'low', 'medium', 'high' ), true ) ? $prio : 'medium',
-						'status'        => 'new',
-						'completed'     => 0,
+						'status'        => $task_st,
+						'completed'     => 'done' === $task_st ? 1 : 0,
 						'created_at'    => current_time( 'mysql' ),
 					),
-					array( '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
+					array( '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
 				);
 				set_transient( 'kojaqom_admin_notice', 'وظیفه پیگیری جدید ثبت شد.', 30 );
 			}
@@ -1033,6 +1106,31 @@ add_action(
 					array( '%d', '%s' ),
 					array( '%d' )
 				);
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tasks' ) );
+			exit;
+		}
+
+		if ( 'bulk_tasks' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_tasks' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_bulk_tasks_nonce' );
+			$bulk_op  = sanitize_key( wp_unslash( $_POST['bulk_op'] ?? '' ) );
+			$raw_ids  = isset( $_POST['task_ids'] ) && is_array( $_POST['task_ids'] ) ? $_POST['task_ids'] : array();
+			$task_ids = array_values( array_unique( array_filter( array_map( 'absint', $raw_ids ) ) ) );
+			if ( ! empty( $task_ids ) && in_array( $bulk_op, array( 'mark_done', 'mark_open', 'delete_selected' ), true ) ) {
+				$ph = implode( ',', array_fill( 0, count( $task_ids ), '%d' ) );
+				if ( 'delete_selected' === $bulk_op ) {
+					$wpdb->query( $wpdb->prepare( "DELETE FROM {$t['tasks']} WHERE id IN ({$ph})", ...$task_ids ) );
+					set_transient( 'kojaqom_admin_notice', sprintf( '%d وظیفه انتخاب‌شده حذف شد.', count( $task_ids ) ), 30 );
+				} elseif ( 'mark_done' === $bulk_op ) {
+					$wpdb->query( $wpdb->prepare( "UPDATE {$t['tasks']} SET completed = 1, status = 'done' WHERE id IN ({$ph})", ...$task_ids ) );
+					set_transient( 'kojaqom_admin_notice', sprintf( '%d وظیفه به عنوان انجام‌شده ثبت شد.', count( $task_ids ) ), 30 );
+				} else {
+					$wpdb->query( $wpdb->prepare( "UPDATE {$t['tasks']} SET completed = 0, status = 'in_progress' WHERE id IN ({$ph})", ...$task_ids ) );
+					set_transient( 'kojaqom_admin_notice', sprintf( '%d وظیفه مجدداً بازگشایی شد.', count( $task_ids ) ), 30 );
+				}
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tasks' ) );
 			exit;
@@ -1268,6 +1366,35 @@ function kojaqom_admin_render_dashboard(): void {
 				<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-permissions&tab=logs' ) ); ?>">گزارش پیامک و ممیزی</a>
 			<?php endif; ?>
 		</p>
+
+		<?php
+		$avail_gws   = function_exists( 'kojaqom_get_available_payment_gateways' ) ? kojaqom_get_available_payment_gateways() : array();
+		$sms_ready   = function_exists( 'kojaqom_is_sms_ready' ) && kojaqom_is_sms_ready();
+		$cron_next   = wp_next_scheduled( 'kojaqom_daily_crm_cron' );
+		$ts_cfg      = function_exists( 'kojaqom_get_turnstile_config' ) ? kojaqom_get_turnstile_config() : array( 'enabled' => false );
+		$gw_summary  = ! empty( $avail_gws ) ? implode( '، ', array_values( $avail_gws ) ) : 'پیکربندی نشده';
+		?>
+		<div class="card" style="max-width:960px;margin-top:18px;">
+			<h2 style="margin-top:0;">وضعیت سلامت و اتصالات سامانه</h2>
+			<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+				<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;">
+					<strong>درگاه پرداخت آنلاین:</strong><br/>
+					<span style="color:<?php echo ! empty( $avail_gws ) ? '#0f766e' : '#b45309'; ?>;"><?php echo esc_html( ! empty( $avail_gws ) ? '✓ فعال (' . $gw_summary . ')' : '⚠ غیرفعال (نیاز به تنظیم)' ); ?></span>
+				</div>
+				<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;">
+					<strong>سامانه پیامکی (OTP / اعلان):</strong><br/>
+					<span style="color:<?php echo $sms_ready ? '#0f766e' : '#b45309'; ?>;"><?php echo esc_html( $sms_ready ? '✓ متصل و آماده ارسال' : '⚠ غیرفعال (اطلاعات تکمیل نشده)' ); ?></span>
+				</div>
+				<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;">
+					<strong>اتوماسیون روزانه (Cron):</strong><br/>
+					<span style="color:<?php echo $cron_next ? '#0f766e' : '#b91c1c'; ?>;"><?php echo esc_html( $cron_next ? '✓ زمان‌بندی فعال (' . kojaqom_jdate( wp_date( 'Y-m-d H:i:s', (int) $cron_next ), true ) . ')' : '⚠ زمان‌بندی نشده' ); ?></span>
+				</div>
+				<div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;">
+					<strong>ضدربات فرم‌ها (Turnstile):</strong><br/>
+					<span style="color:<?php echo ! empty( $ts_cfg['enabled'] ) ? '#0f766e' : '#64748b'; ?>;"><?php echo esc_html( ! empty( $ts_cfg['enabled'] ) ? '✓ فعال روی فرم‌های عمومی' : 'اختیاری (غیرفعال)' ); ?></span>
+				</div>
+			</div>
+		</div>
 	</div>
 	<?php
 }
@@ -1343,14 +1470,31 @@ function kojaqom_admin_render_leads(): void {
 			<span style="margin-right:auto;color:#64748b;">مجموع: <?php echo esc_html( number_format_i18n( $total ) ); ?> سرنخ</span>
 		</form>
 
+		<form id="kq-bulk-leads-form" method="post" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;">
+			<?php wp_nonce_field( 'kojaqom_bulk_leads_nonce' ); ?>
+			<input type="hidden" name="kojaqom_admin_action" value="bulk_leads" />
+			<select name="bulk_op">
+				<option value="">اقدام گروهی برای موارد انتخاب‌شده...</option>
+				<option value="set_contacted">تغییر مرحله به «تماس گرفته شد»</option>
+				<option value="set_rejected">انتقال به وضعیت «رد شده»</option>
+				<option value="delete_selected">حذف گروهی سرنخ‌های انتخاب‌شده</option>
+			</select>
+			<button type="submit" class="button">اعمال اقدام گروهی</button>
+		</form>
+
 		<table class="wp-list-table widefat fixed striped">
-			<thead><tr><th style="width:55px;">#</th><th>مکان و مالک</th><th style="width:120px;">تلفن و تاریخ</th><th>جزئیات CRM و مرحله</th><th style="width:170px;">عملیات</th></tr></thead>
+			<thead><tr><th style="width:72px;">انتخاب / #</th><th>مکان و مالک</th><th style="width:120px;">تلفن و تاریخ</th><th>جزئیات CRM و مرحله</th><th style="width:170px;">عملیات</th></tr></thead>
 			<tbody>
 				<?php if ( empty( $leads ) ) : ?>
 					<tr><td colspan="5">هیچ سرنخی با این فیلتر یافت نشد.</td></tr>
 				<?php else : foreach ( $leads as $lead ) : ?>
 					<tr>
-						<td>#<?php echo esc_html( (string) $lead->id ); ?></td>
+						<td>
+							<label style="display:inline-flex;align-items:center;gap:6px;">
+								<input type="checkbox" form="kq-bulk-leads-form" name="lead_ids[]" value="<?php echo esc_attr( (string) $lead->id ); ?>" />
+								<span>#<?php echo esc_html( (string) $lead->id ); ?></span>
+							</label>
+						</td>
 						<td>
 							<strong><?php echo esc_html( $lead->business_name ); ?></strong>
 							<div><?php echo esc_html( $lead->owner_name ); ?></div>
@@ -1770,6 +1914,11 @@ function kojaqom_admin_render_tickets(): void {
 				<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-tickets' ) ); ?>">حذف فیلتر</a>
 			<?php endif; ?>
 			<span style="margin-right:auto;color:#64748b;">مجموع: <?php echo esc_html( number_format_i18n( $total ) ); ?> تیکت</span>
+			<?php if ( current_user_can( 'kojaqom_view_reports' ) ) :
+				$tk_csv_url = wp_nonce_url( add_query_arg( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'tickets' ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_tickets' );
+				?>
+				<a class="button" href="<?php echo esc_url( $tk_csv_url ); ?>">خروجی CSV تیکت‌ها</a>
+			<?php endif; ?>
 		</form>
 
 		<table class="wp-list-table widefat fixed striped">
@@ -1836,23 +1985,43 @@ function kojaqom_admin_render_tasks(): void {
 	$comm_total  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['communications']}" );
 	$comm_pages  = max( 1, (int) ceil( $comm_total / $comm_pp ) );
 
-	$comms  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['communications']} ORDER BY is_read ASC, id DESC LIMIT %d OFFSET %d", $comm_pp, $comm_offset ) );
-	$unread = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['communications']} WHERE is_read = 0" );
+	$comms        = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['communications']} ORDER BY is_read ASC, id DESC LIMIT %d OFFSET %d", $comm_pp, $comm_offset ) );
+	$unread       = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['communications']} WHERE is_read = 0" );
+	$recent_leads = $wpdb->get_results( "SELECT id, business_name FROM {$t['leads']} ORDER BY id DESC LIMIT 60" );
+	$recent_owns  = $wpdb->get_results( "SELECT id, name, brand_name FROM {$t['owners']} ORDER BY id DESC LIMIT 60" );
 	?>
 	<div class="wrap">
 		<h1>وظایف پیگیری CRM و پیام‌های ارتباطی</h1>
 		<?php kojaqom_admin_show_notice(); ?>
 
-		<div class="card" style="max-width:860px;margin-bottom:20px;">
+		<div class="card" style="max-width:960px;margin-bottom:20px;">
 			<h2>ثبت وظیفه پیگیری جدید</h2>
 			<form method="post">
 				<?php wp_nonce_field( 'kojaqom_create_task_nonce' ); ?>
 				<input type="hidden" name="kojaqom_admin_action" value="create_task" />
 				<p style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
 					<input type="text" name="title" required class="regular-text" placeholder="عنوان وظیفه (مثال: تماس پیگیری با کافه کتاب)" />
+					<select name="target_ref">
+						<option value="">مرتبط با پرونده (اختیاری)</option>
+						<?php if ( ! empty( $recent_leads ) ) : ?>
+							<optgroup label="سرنخ‌های فروش">
+								<?php foreach ( $recent_leads as $rl ) : ?>
+									<option value="lead:<?php echo esc_attr( (string) $rl->id ); ?>">سرنخ #<?php echo esc_html( (string) $rl->id . ' — ' . $rl->business_name ); ?></option>
+								<?php endforeach; ?>
+							</optgroup>
+						<?php endif; ?>
+						<?php if ( ! empty( $recent_owns ) ) : ?>
+							<optgroup label="صاحبان کسب‌وکار">
+								<?php foreach ( $recent_owns as $ro ) : ?>
+									<option value="owner:<?php echo esc_attr( (string) $ro->id ); ?>">مالک #<?php echo esc_html( (string) $ro->id . ' — ' . ( $ro->brand_name ?: $ro->name ) ); ?></option>
+								<?php endforeach; ?>
+							</optgroup>
+						<?php endif; ?>
+					</select>
 					<input type="text" name="assignee_name" placeholder="مسئول انجام" value="<?php echo esc_attr( wp_get_current_user()->display_name ); ?>" />
 					<input type="date" name="due_date" value="<?php echo esc_attr( wp_date( 'Y-m-d' ) ); ?>" />
 					<select name="priority"><option value="low">عادی</option><option value="medium" selected>متوسط</option><option value="high">فوری</option></select>
+					<select name="status"><option value="new" selected>جدید</option><option value="in_progress">در حال انجام</option><option value="done">انجام‌شده</option></select>
 					<button type="submit" class="button button-primary">افزودن وظیفه</button>
 				</p>
 			</form>
@@ -1860,27 +2029,48 @@ function kojaqom_admin_render_tasks(): void {
 
 		<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
 			<h2 style="margin:0;">وظایف تیم CRM (<?php echo esc_html( number_format_i18n( $task_total ) ); ?> مورد)</h2>
-			<form method="get" style="display:flex;gap:6px;align-items:center;">
-				<input type="hidden" name="page" value="kojaqom-crm-tasks" />
-				<select name="task_status">
-					<option value="" <?php selected( $task_status, '' ); ?>>همه وظایف</option>
-					<option value="open" <?php selected( $task_status, 'open' ); ?>>در حال انجام</option>
-					<option value="done" <?php selected( $task_status, 'done' ); ?>>تکمیل‌شده</option>
-				</select>
-				<button type="submit" class="button">فیلتر</button>
-			</form>
+			<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+				<form id="kq-bulk-tasks-form" method="post" style="display:flex;gap:6px;align-items:center;">
+					<?php wp_nonce_field( 'kojaqom_bulk_tasks_nonce' ); ?>
+					<input type="hidden" name="kojaqom_admin_action" value="bulk_tasks" />
+					<select name="bulk_op">
+						<option value="">اقدام گروهی وظایف...</option>
+						<option value="mark_done">علامت‌گذاری انجام‌شده</option>
+						<option value="mark_open">بازگشایی گروهی</option>
+						<option value="delete_selected">حذف گروهی</option>
+					</select>
+					<button type="submit" class="button">اعمال</button>
+				</form>
+				<form method="get" style="display:flex;gap:6px;align-items:center;">
+					<input type="hidden" name="page" value="kojaqom-crm-tasks" />
+					<input type="hidden" name="comm_paged" value="<?php echo esc_attr( (string) $comm_paged ); ?>" />
+					<select name="task_status">
+						<option value="" <?php selected( $task_status, '' ); ?>>همه وظایف</option>
+						<option value="open" <?php selected( $task_status, 'open' ); ?>>در حال انجام</option>
+						<option value="done" <?php selected( $task_status, 'done' ); ?>>تکمیل‌شده</option>
+					</select>
+					<button type="submit" class="button">فیلتر</button>
+				</form>
+			</div>
 		</div>
 		<table class="wp-list-table widefat fixed striped" style="margin-bottom:14px;">
-			<thead><tr><th>عنوان</th><th>مسئول</th><th>سررسید (شمسی)</th><th>اولویت</th><th>عملیات</th></tr></thead>
+			<thead><tr><th style="width:48px;">انتخاب</th><th>عنوان و پرونده مرتبط</th><th>مسئول</th><th style="width:110px;">سررسید (شمسی)</th><th style="width:85px;">اولویت</th><th style="width:95px;">وضعیت</th><th style="width:190px;">عملیات</th></tr></thead>
 			<tbody>
 				<?php if ( empty( $tasks ) ) : ?>
-					<tr><td colspan="5">وظیفه‌ای ثبت نشده است.</td></tr>
+					<tr><td colspan="7">وظیفه‌ای ثبت نشده است.</td></tr>
 				<?php else : foreach ( (array) $tasks as $tk ) : ?>
 					<tr>
-						<td><strong><?php echo esc_html( $tk->title ); ?></strong></td>
+						<td><input type="checkbox" form="kq-bulk-tasks-form" name="task_ids[]" value="<?php echo esc_attr( (string) $tk->id ); ?>" /></td>
+						<td>
+							<strong><?php echo esc_html( $tk->title ); ?></strong>
+							<?php if ( ! empty( $tk->target_name ) ) : ?>
+								<div><small style="color:#0f766e;"><?php echo esc_html( (string) $tk->target_name ); ?></small></div>
+							<?php endif; ?>
+						</td>
 						<td><?php echo esc_html( $tk->assignee_name ); ?></td>
 						<td><?php echo esc_html( kojaqom_jdate( (string) $tk->due_date ) ); ?></td>
 						<td><?php echo esc_html( kojaqom_label( 'task_priority', (string) $tk->priority ) ); ?></td>
+						<td><?php echo esc_html( kojaqom_label( 'task_status', (string) ( $tk->status ?: ( $tk->completed ? 'done' : 'new' ) ) ) ); ?></td>
 						<td style="display:flex;gap:6px;align-items:center;">
 							<form method="post" style="display:inline;">
 								<?php wp_nonce_field( 'kojaqom_toggle_task_nonce' ); ?>
@@ -1941,15 +2131,22 @@ function kojaqom_admin_render_tasks(): void {
 			</form>
 		</div>
 
-		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+		<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
 			<h2 style="margin:0;">صندوق پیام‌های تماس با ما و تاریخچه ارتباطات (<?php echo esc_html( number_format_i18n( $unread ) ); ?> خوانده‌نشده)</h2>
-			<?php if ( $unread > 0 ) : ?>
-				<form method="post">
-					<?php wp_nonce_field( 'kojaqom_mark_all_comms_nonce' ); ?>
-					<input type="hidden" name="kojaqom_admin_action" value="mark_all_comms_read" />
-					<button type="submit" class="button">علامت‌گذاری همه به عنوان خوانده‌شده</button>
-				</form>
-			<?php endif; ?>
+			<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+				<?php if ( current_user_can( 'kojaqom_view_reports' ) ) :
+					$cm_csv_url = wp_nonce_url( add_query_arg( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'communications' ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_communications' );
+					?>
+					<a class="button" href="<?php echo esc_url( $cm_csv_url ); ?>">خروجی CSV مکاتبات</a>
+				<?php endif; ?>
+				<?php if ( $unread > 0 ) : ?>
+					<form method="post">
+						<?php wp_nonce_field( 'kojaqom_mark_all_comms_nonce' ); ?>
+						<input type="hidden" name="kojaqom_admin_action" value="mark_all_comms_read" />
+						<button type="submit" class="button">علامت‌گذاری همه به عنوان خوانده‌شده</button>
+					</form>
+				<?php endif; ?>
+			</div>
 		</div>
 		<table class="wp-list-table widefat fixed striped">
 			<thead><tr><th style="width:105px;">نوع</th><th>فرستنده / مخاطب</th><th>اطلاعات تماس</th><th>موضوع</th><th>پیام / خلاصه</th><th>کارشناس</th><th>تاریخ (شمسی)</th><th style="width:150px;">عملیات</th></tr></thead>
@@ -1993,7 +2190,7 @@ function kojaqom_admin_render_tasks(): void {
 		<?php if ( $comm_pages > 1 ) : ?>
 			<div class="tablenav"><div class="tablenav-pages">
 				<?php for ( $i = 1; $i <= $comm_pages; $i++ ) :
-					$url = add_query_arg( array( 'page' => 'kojaqom-crm-tasks', 'comm_paged' => $i ), admin_url( 'admin.php' ) );
+					$url = add_query_arg( array( 'page' => 'kojaqom-crm-tasks', 'task_status' => $task_status, 'task_paged' => $task_paged, 'comm_paged' => $i ), admin_url( 'admin.php' ) );
 					?>
 					<a class="button <?php echo $i === $comm_paged ? 'button-primary' : ''; ?>" href="<?php echo esc_url( $url ); ?>"><?php echo esc_html( kojaqom_fa_digits( (string) $i ) ); ?></a>
 				<?php endfor; ?>
@@ -2177,6 +2374,9 @@ function kojaqom_admin_render_settings(): void {
 	$has_mp_pass       = ! empty( $s['melipayamak_password'] );
 	$const_wh_secret   = defined( 'KOJAQOM_WEBHOOK_SECRET' ) && '' !== (string) KOJAQOM_WEBHOOK_SECRET;
 	$has_wh_secret     = ! empty( $s['crm_webhook_secret'] );
+	$const_ts_site     = defined( 'KOJAQOM_TURNSTILE_SITE_KEY' ) && '' !== (string) KOJAQOM_TURNSTILE_SITE_KEY;
+	$const_ts_secret   = defined( 'KOJAQOM_TURNSTILE_SECRET_KEY' ) && '' !== (string) KOJAQOM_TURNSTILE_SECRET_KEY;
+	$has_ts_secret     = ! empty( $s['turnstile_secret_key'] );
 	?>
 	<div class="wrap">
 		<h1>چیدمان صفحه نخست، درگاه‌های پرداخت، سامانه پیامکی و تنظیمات</h1>
@@ -2271,6 +2471,25 @@ function kojaqom_admin_render_settings(): void {
 						</td>
 					</tr>
 					<tr><th>پشتیبانی CDN / پراکسی (IP واقعی)</th><td><label><input type="checkbox" name="trusted_proxy_headers" value="1" <?php checked( ! empty( $s['trusted_proxy_headers'] ) ); ?> /> سایت پشت ابر آروان / کلودفلر است (تشخیص IP واقعی برای محدودیت نرخ و آمار کلیک‌ها)</label></td></tr>
+					<tr>
+						<th>ضدربات Cloudflare Turnstile (اختیاری)</th>
+						<td>
+							<?php if ( $const_ts_site ) : ?>
+								<p class="description" style="color:#0f766e;font-weight:600;">✓ Site Key از طریق ثابت <code>KOJAQOM_TURNSTILE_SITE_KEY</code> تعریف شده است.</p>
+							<?php else : ?>
+								<p><input name="turnstile_site_key" type="text" dir="ltr" class="regular-text" placeholder="0x4AAAAAAA..." value="<?php echo esc_attr( (string) ( $s['turnstile_site_key'] ?? '' ) ); ?>" /> Site Key</p>
+							<?php endif; ?>
+							<?php if ( $const_ts_secret ) : ?>
+								<p class="description" style="color:#0f766e;font-weight:600;">✓ Secret Key از طریق ثابت <code>KOJAQOM_TURNSTILE_SECRET_KEY</code> تعریف شده است.</p>
+							<?php else : ?>
+								<p><input name="turnstile_secret_key" type="password" dir="ltr" autocomplete="new-password" class="regular-text" placeholder="<?php echo $has_ts_secret ? '•••••••••••••••• (رمزنگاری و ذخیره‌شده)' : '0x4AAAAAAA...'; ?>" value="" /> Secret Key</p>
+								<?php if ( $has_ts_secret ) : ?>
+									<p><label><input type="checkbox" name="clear_turnstile_secret_key" value="1" /> حذف Secret Key ذخیره‌شده Turnstile</label></p>
+								<?php endif; ?>
+							<?php endif; ?>
+							<p class="description">در صورت تنظیم هر دو کلید، ویجت ضدربات Turnstile به‌صورت خودکار روی فرم‌های ثبت مکان، تماس با ما، گزارش خطا، ثبت مالکیت و ورود پیامکی فعال می‌شود.</p>
+						</td>
+					</tr>
 					<tr><th>فرم ثبت مکان عمومی</th><td><label><input type="checkbox" name="enable_submissions" value="1" <?php checked( ! empty( $s['enable_submissions'] ) ); ?> /> فعال‌سازی ثبت مکان توسط کاربران و صاحبان کسب‌وکار</label></td></tr>
 					<tr><th>حذف کامل هنگام پاک‌کردن افزونه</th><td><label><input type="checkbox" name="delete_data_on_uninstall" value="1" <?php checked( $del_uninstall ); ?> /> پاک‌سازی کامل جداول و داده‌های کجاقم هنگام حذف (Uninstall) افزونه</label></td></tr>
 				</table>

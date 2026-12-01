@@ -181,6 +181,7 @@ $label_ok = ( 'موفق' === kojaqom_label( 'payment_status', 'paid' ) )
 	&& ( 'درخواست ثبت مالکیت' === kojaqom_label( 'ticket_category', 'claim_ownership' ) )
 	&& ( 'موفق' === kojaqom_label( 'log_status', 'ok' ) )
 	&& ( 'پیش‌رو' === kojaqom_label( 'event_status', 'upcoming' ) )
+	&& ( 'در حال انجام' === kojaqom_label( 'task_status', 'in_progress' ) )
 	&& ( '' !== kojaqom_ui( 'explore', 'type_business' ) );
 
 // Test Zibal & ZarinPal gateway availability and Iranian mobile normalization for Melipayamak/Kavenegar.
@@ -208,6 +209,17 @@ $sms_ok          = ( '09123456789' === kojaqom_normalize_iran_mobile( '+98 ۹۱�
 	&& ( 'kq-default' === kojaqom_resolve_sms_pattern( 'kavenegar', 'ticket.owner_reply', $sms_pattern_cfg ) )
 	&& ( '200002' === kojaqom_resolve_sms_pattern( 'melipayamak', 'payment.verified', $sms_pattern_cfg ) )
 	&& ( '100001' === kojaqom_resolve_sms_pattern( 'melipayamak', 'auth.otp', $sms_pattern_cfg ) );
+$sms_ready_off = ! kojaqom_is_sms_ready();
+update_option(
+	'kojaqom_site_settings',
+	array(
+		'sms_provider'      => 'kavenegar',
+		'kavenegar_api_key' => kojaqom_encrypt_secret( 'test-kv-key-123' ),
+	)
+);
+$sms_ready_on  = kojaqom_is_sms_ready();
+$sms_ready_ok  = $sms_ready_off && $sms_ready_on;
+$turnstile_ok  = true === kojaqom_verify_turnstile_token( '' );
 $rbac_ok   = count( kojaqom_get_editable_capabilities() ) >= 17;
 
 // Test AES-256-GCM secret encryption round-trip & legacy plaintext compatibility.
@@ -240,7 +252,7 @@ $checks = array(
 	'Roles (5)'             => array( count( $GLOBALS['__wp']['roles'] ), 5 ),
 	'Shortcodes (12)'       => array( count( $GLOBALS['__wp']['shortcodes'] ), 12 ),
 	'Auto-Pages (12)'       => array( count( $GLOBALS['__wp']['pages'] ), 12 ),
-	'REST Routes (19)'      => array( count( $GLOBALS['__wp']['rest'] ), 19 ),
+	'REST Routes (22)'      => array( count( $GLOBALS['__wp']['rest'] ), 22 ),
 	'Admin Menus (10)'      => array( count( $GLOBALS['__wp']['menus'] ), 10 ),
 	'SQL Tables (11)'       => array( substr_count( $GLOBALS['__wp']['db_sql'], 'CREATE TABLE' ), 11 ),
 	'Pages CMS Tabs (14)'   => array( count( kojaqom_get_pages_editor_schema() ), 14 ),
@@ -249,6 +261,8 @@ $checks = array(
 	'Persian Labels Helper' => array( $label_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
+	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),
+	'Turnstile Opt-In Pass' => array( $turnstile_ok ? 1 : 0, 1 ),
 	'RBAC Editable Caps'    => array( $rbac_ok ? 1 : 0, 1 ),
 	'Secret AES-256-GCM'    => array( $enc_ok ? 1 : 0, 1 ),
 	'Client IP Resolver'    => array( $ip_ok ? 1 : 0, 1 ),

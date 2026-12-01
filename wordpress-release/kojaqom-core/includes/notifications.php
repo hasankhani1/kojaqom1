@@ -86,6 +86,92 @@ function kojaqom_get_melipayamak_config(): array {
 }
 
 /**
+ * Check whether an SMS provider is both selected AND configured with real credentials.
+ * Prevents displaying SMS OTP login boxes when API keys/credentials have not been set yet.
+ */
+function kojaqom_is_sms_ready(): bool {
+	$s        = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
+	$provider = sanitize_key( (string) ( $s['sms_provider'] ?? '' ) );
+
+	if ( 'kavenegar' === $provider ) {
+		return '' !== kojaqom_get_kavenegar_api_key();
+	}
+
+	if ( 'melipayamak' === $provider ) {
+		$mp = kojaqom_get_melipayamak_config();
+		if ( '' === $mp['username'] || '' === $mp['password'] ) {
+			return false;
+		}
+		// Ready if either a sender line or at least one pattern bodyId is configured.
+		$has_pattern = '' !== $mp['body_id']
+			|| '' !== preg_replace( '/[^0-9]/', '', (string) ( $s['melipayamak_body_id_otp'] ?? '' ) );
+		return '' !== $mp['from'] || $has_pattern;
+	}
+
+	return false;
+}
+
+/**
+ * Resolve optional Cloudflare Turnstile keys (wp-config constants override DB settings).
+ *
+ * @return array{enabled:bool, site_key:string, secret_key:string}
+ */
+function kojaqom_get_turnstile_config(): array {
+	$s        = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
+	$site_key = ( defined( 'KOJAQOM_TURNSTILE_SITE_KEY' ) && '' !== trim( (string) KOJAQOM_TURNSTILE_SITE_KEY ) )
+		? trim( (string) KOJAQOM_TURNSTILE_SITE_KEY )
+		: trim( (string) ( $s['turnstile_site_key'] ?? '' ) );
+	$raw_sec  = trim( (string) ( $s['turnstile_secret_key'] ?? '' ) );
+	$sec_key  = ( defined( 'KOJAQOM_TURNSTILE_SECRET_KEY' ) && '' !== trim( (string) KOJAQOM_TURNSTILE_SECRET_KEY ) )
+		? trim( (string) KOJAQOM_TURNSTILE_SECRET_KEY )
+		: ( function_exists( 'kojaqom_decrypt_secret' ) ? kojaqom_decrypt_secret( $raw_sec ) : $raw_sec );
+
+	return array(
+		'enabled'    => '' !== $site_key && '' !== $sec_key,
+		'site_key'   => $site_key,
+		'secret_key' => $sec_key,
+	);
+}
+
+/**
+ * Verify a Cloudflare Turnstile token when Turnstile is enabled in settings.
+ * Returns true automatically when Turnstile is disabled so public forms work out of the box.
+ */
+function kojaqom_verify_turnstile_token( string $token ): bool {
+	$cfg = kojaqom_get_turnstile_config();
+	if ( ! $cfg['enabled'] ) {
+		return true;
+	}
+
+	$token = trim( $token );
+	if ( '' === $token || ! function_exists( 'wp_safe_remote_post' ) ) {
+		return false;
+	}
+
+	$body = array(
+		'secret'   => $cfg['secret_key'],
+		'response' => $token,
+	);
+	if ( function_exists( 'kojaqom_get_client_ip' ) ) {
+		$body['remoteip'] = kojaqom_get_client_ip();
+	}
+
+	$res = wp_safe_remote_post(
+		'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+		array(
+			'timeout' => 8,
+			'body'    => $body,
+		)
+	);
+	if ( is_wp_error( $res ) ) {
+		return false;
+	}
+
+	$json = json_decode( (string) wp_remote_retrieve_body( $res ), true );
+	return is_array( $json ) && ! empty( $json['success'] );
+}
+
+/**
  * Resolve the event-specific SMS pattern/template for Kavenegar (`template`) or Melipayamak (`bodyId`).
  * Falls back to the provider's default general pattern when an event-specific pattern is not set.
  *

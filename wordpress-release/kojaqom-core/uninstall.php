@@ -59,13 +59,6 @@ $roles = array(
 	'kojaqom_support_editor',
 	'kojaqom_analyst',
 	'kojaqom_business_owner',
-	// Legacy v1.x role slugs.
-	'kojaqom_sales_supervisor',
-	'kojaqom_crm_agent',
-	'kojaqom_support_agent',
-	'kojaqom_content_editor',
-	'kojaqom_ads_manager',
-	'kojaqom_viewer',
 );
 
 foreach ( $roles as $role_slug ) {

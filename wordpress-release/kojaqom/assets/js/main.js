@@ -392,6 +392,9 @@
   bindRestForm('[data-kq-claim-form]', 'claims');
   bindRestForm('[data-kq-contact-form]', 'contact');
   bindRestForm('[data-kq-portal-branch]', 'portal/branches', { reloadAfter: true });
+  bindRestForm('[data-kq-edit-branch-form]', function (form) {
+    return 'portal/branches/' + encodeURIComponent(form.getAttribute('data-kq-edit-branch-form')) + '/update';
+  }, { keepValues: true, reloadAfter: true });
   bindRestForm('[data-kq-portal-ticket]', 'portal/tickets', { reloadAfter: true });
   bindRestForm('[data-kq-portal-ticket-reply]', function (form) {
     return 'portal/tickets/' + encodeURIComponent(form.getAttribute('data-kq-portal-ticket-reply')) + '/reply';
@@ -482,24 +485,103 @@
     });
   });
 
-  // 8c. Business Portal SMS OTP Login (Melipayamak / Kavenegar).
+  // 8b2. Business Portal Gallery Delete & Branch Delete actions.
+  document.addEventListener('click', async function (e) {
+    const delMediaBtn = e.target.closest('[data-kq-delete-media]');
+    if (delMediaBtn) {
+      e.preventDefault();
+      const placeId = delMediaBtn.getAttribute('data-place-id');
+      const attId = Number(delMediaBtn.getAttribute('data-att-id'));
+      if (!placeId || !attId) return;
+      delMediaBtn.disabled = true;
+      try {
+        await apiPost('portal/places/' + encodeURIComponent(placeId) + '/media/delete', { attachment_id: attId });
+        const thumb = delMediaBtn.closest('[data-kq-gallery-item]');
+        if (thumb) thumb.remove();
+      } catch (err) {
+        delMediaBtn.disabled = false;
+      }
+      return;
+    }
+
+    const delBranchBtn = e.target.closest('[data-kq-delete-branch]');
+    if (delBranchBtn) {
+      e.preventDefault();
+      const branchId = delBranchBtn.getAttribute('data-kq-delete-branch');
+      if (!branchId) return;
+      if (!delBranchBtn.hasAttribute('data-kq-confirmed')) {
+        delBranchBtn.setAttribute('data-kq-confirmed', '1');
+        delBranchBtn.textContent = 'تایید حذف نهایی؟';
+        setTimeout(function () {
+          if (delBranchBtn.isConnected) {
+            delBranchBtn.removeAttribute('data-kq-confirmed');
+            delBranchBtn.textContent = 'حذف شعبه';
+          }
+        }, 4000);
+        return;
+      }
+      delBranchBtn.disabled = true;
+      try {
+        await apiPost('portal/branches/' + encodeURIComponent(branchId) + '/delete', {});
+        const item = delBranchBtn.closest('[data-kq-branch-item]');
+        if (item) item.remove();
+      } catch (err) {
+        delBranchBtn.disabled = false;
+        delBranchBtn.removeAttribute('data-kq-confirmed');
+        delBranchBtn.textContent = 'حذف شعبه';
+      }
+    }
+  });
+
+  // 8b3. Business Portal Printable Payment Receipt Modal.
+  const receiptModal = document.getElementById('kq-receipt-modal');
+  if (receiptModal) {
+    document.querySelectorAll('[data-kq-print-receipt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const fields = ['id', 'owner', 'place', 'plan', 'gateway', 'amount', 'ref', 'date'];
+        fields.forEach(function (f) {
+          const target = receiptModal.querySelector('[data-kq-rcp="' + f + '"]');
+          if (target) {
+            const val = btn.getAttribute('data-receipt-' + f) || '—';
+            target.textContent = f === 'id' ? ('#' + val) : val;
+          }
+        });
+        receiptModal.hidden = false;
+      });
+    });
+    receiptModal.querySelectorAll('[data-kq-close-receipt]').forEach(function (btn) {
+      btn.addEventListener('click', function () { receiptModal.hidden = true; });
+    });
+    receiptModal.querySelectorAll('[data-kq-trigger-print]').forEach(function (btn) {
+      btn.addEventListener('click', function () { window.print(); });
+    });
+    receiptModal.addEventListener('click', function (e) {
+      if (e.target === receiptModal) receiptModal.hidden = true;
+    });
+  }
+
+  // 8c. SMS OTP Login (Portal & My Account - Melipayamak / Kavenegar).
   document.querySelectorAll('[data-kq-otp-login]').forEach(function (box) {
     const reqForm = box.querySelector('[data-kq-otp-request-form]');
     const verForm = box.querySelector('[data-kq-otp-verify-form]');
     const statusEl = box.querySelector('[data-kq-otp-status]');
+    const otpContext = box.getAttribute('data-otp-context') || 'portal';
     if (!reqForm || !verForm) return;
 
     reqForm.addEventListener('submit', async function (e) {
       e.preventDefault();
       const phoneInput = reqForm.querySelector('input[name="phone"]');
       const hpInput = reqForm.querySelector('input[name="_kq_hp"]');
+      const tsInput = reqForm.querySelector('input[name="cf-turnstile-response"]');
       const phone = phoneInput ? phoneInput.value.trim() : '';
       if (!phone) return;
       if (statusEl) statusEl.textContent = 'در حال ارسال کد تایید...';
       try {
         const res = await apiPost('auth/otp-request', {
           phone: phone,
+          context: otpContext,
           _kq_hp: hpInput ? hpInput.value : '',
+          'cf-turnstile-response': tsInput ? tsInput.value : '',
         });
         if (statusEl) statusEl.textContent = res.message || 'کد تایید ارسال شد.';
         const verPhone = verForm.querySelector('input[name="phone"]');
@@ -558,6 +640,7 @@
     if (reportModal && !reportModal.hidden) reportModal.hidden = true;
     if (claimModal && !claimModal.hidden) claimModal.hidden = true;
     if (lbModal && !lbModal.hidden) lbModal.hidden = true;
+    if (receiptModal && !receiptModal.hidden) receiptModal.hidden = true;
   });
 
   // 10. Share / Copy Link Button on Single Place Page.

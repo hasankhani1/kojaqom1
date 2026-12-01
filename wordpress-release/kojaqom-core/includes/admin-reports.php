@@ -44,7 +44,7 @@ add_action(
 		global $wpdb;
 		$t = kojaqom_get_tables();
 
-		$allowed_types = array( 'leads', 'owners', 'campaigns', 'payments' );
+		$allowed_types = array( 'leads', 'owners', 'campaigns', 'payments', 'tickets', 'communications' );
 		if ( ! in_array( $type, $allowed_types, true ) ) {
 			wp_die( 'نوع خروجی نامعتبر است.' );
 		}
@@ -167,6 +167,46 @@ add_action(
 					)
 				);
 			}
+		} elseif ( 'tickets' === $type ) {
+			fputcsv( $out, array( 'ID', 'موضوع', 'دسته‌بندی', 'اولویت', 'وضعیت', 'شناسه مالک', 'شناسه مکان', 'مسئول', 'تاریخ ثبت (شمسی)', 'آخرین بروزرسانی (شمسی)' ) );
+			$rows = $fetch_rows( $t['tickets'] );
+			foreach ( $rows as $r ) {
+				fputcsv(
+					$out,
+					array(
+						(int) $r->id,
+						kojaqom_csv_safe_cell( $r->subject ),
+						kojaqom_csv_safe_cell( kojaqom_label( 'ticket_category', (string) $r->category ) ),
+						kojaqom_csv_safe_cell( kojaqom_label( 'ticket_priority', (string) $r->priority ) ),
+						kojaqom_csv_safe_cell( kojaqom_label( 'ticket_status', (string) $r->status ) ),
+						(int) $r->owner_id,
+						(int) ( $r->place_id ?? 0 ),
+						kojaqom_csv_safe_cell( $r->assigned_to ),
+						kojaqom_jdate( (string) $r->created_at, true ),
+						kojaqom_jdate( (string) $r->updated_at, true ),
+					)
+				);
+			}
+		} elseif ( 'communications' === $type ) {
+			fputcsv( $out, array( 'ID', 'نوع ارتباط', 'جهت', 'نام مخاطب', 'اطلاعات تماس', 'موضوع', 'خلاصه', 'کارشناس', 'وضعیت مطالعه', 'تاریخ (شمسی)' ) );
+			$rows = $fetch_rows( $t['communications'] );
+			foreach ( $rows as $r ) {
+				fputcsv(
+					$out,
+					array(
+						(int) $r->id,
+						kojaqom_csv_safe_cell( kojaqom_label( 'comm_type', (string) $r->comm_type ) ),
+						'outbound' === (string) $r->direction ? 'خروجی' : 'ورودی',
+						kojaqom_csv_safe_cell( $r->target_name ),
+						kojaqom_csv_safe_cell( $r->contact_info ),
+						kojaqom_csv_safe_cell( $r->subject ),
+						kojaqom_csv_safe_cell( $r->summary ),
+						kojaqom_csv_safe_cell( $r->agent_name ),
+						! empty( $r->is_read ) ? 'خوانده‌شده' : 'خوانده‌نشده',
+						kojaqom_jdate( (string) $r->created_at, true ),
+					)
+				);
+			}
 		}
 
 		fclose( $out );
@@ -256,9 +296,26 @@ function kojaqom_admin_render_reports(): void {
 	$owners_csv_url    = wp_nonce_url( add_query_arg( array_merge( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'owners' ), $range_q ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_owners' );
 	$campaigns_csv_url = wp_nonce_url( add_query_arg( array_merge( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'campaigns' ), $range_q ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_campaigns' );
 	$payments_csv_url  = wp_nonce_url( add_query_arg( array_merge( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'payments' ), $range_q ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_payments' );
+	$tickets_csv_url   = wp_nonce_url( add_query_arg( array_merge( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'tickets' ), $range_q ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_tickets' );
+	$comms_csv_url     = wp_nonce_url( add_query_arg( array_merge( array( 'page' => 'kojaqom-crm-reports', 'kojaqom_export_csv' => 'communications' ), $range_q ), admin_url( 'admin.php' ) ), 'kojaqom_export_csv_communications' );
 
 	$paid_revenue = (int) $run_var( "SELECT COALESCE(SUM(amount_toman),0) FROM {$t['payments']} WHERE status = 'paid'{$and_clause}" );
 	$recent_txs   = $run_res( "SELECT * FROM {$t['payments']}{$where_only} ORDER BY id DESC LIMIT 20" );
+	$owner_labels = array();
+	if ( ! empty( $recent_txs ) ) {
+		$tx_owner_ids = array_values( array_unique( array_filter( array_map( static fn( $row ) => (int) $row->owner_id, $recent_txs ) ) ) );
+		if ( ! empty( $tx_owner_ids ) ) {
+			$ph        = implode( ',', array_fill( 0, count( $tx_owner_ids ), '%d' ) );
+			$owner_res = $wpdb->get_results( $wpdb->prepare( "SELECT id, name, brand_name FROM {$t['owners']} WHERE id IN ({$ph})", ...$tx_owner_ids ) );
+			foreach ( (array) $owner_res as $orow ) {
+				$owner_labels[ (int) $orow->id ] = (string) ( $orow->brand_name ?: $orow->name );
+			}
+		}
+	}
+
+	$has_range     = ( '' !== $from_date || '' !== $to_date );
+	$range_scope   = $has_range ? 'بازه انتخابی' : 'کل دوره';
+	$alltime_scope = 'آمار تجمعی کل دوره';
 
 	$ctr = ( $camp_agg && (int) $camp_agg->total_imp > 0 )
 		? round( ( (int) $camp_agg->total_clicks / (int) $camp_agg->total_imp ) * 100, 2 )
@@ -274,27 +331,29 @@ function kojaqom_admin_render_reports(): void {
 				<label>از تاریخ: <input type="date" name="from_date" value="<?php echo esc_attr( $from_date ); ?>" /></label>
 				<label>تا تاریخ: <input type="date" name="to_date" value="<?php echo esc_attr( $to_date ); ?>" /></label>
 				<button type="submit" class="button button-primary">اعمال بازه</button>
-				<?php if ( '' !== $from_date || '' !== $to_date ) : ?>
+				<?php if ( $has_range ) : ?>
 					<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-reports' ) ); ?>">حذف فیلتر تاریخ</a>
 				<?php endif; ?>
 			</form>
 			<h2 style="margin-top:0;">خروجی اکسل (CSV با پشتیبانی کامل حروف فارسی UTF-8)</h2>
-			<p>
-				<a class="button button-primary" href="<?php echo esc_url( $leads_csv_url ); ?>">دانلود خروجی CSV سرنخ‌ها</a>
-				<a class="button" href="<?php echo esc_url( $owners_csv_url ); ?>">دانلود خروجی CSV صاحبان کسب‌وکار</a>
-				<a class="button" href="<?php echo esc_url( $campaigns_csv_url ); ?>">دانلود خروجی CSV کمپین‌های VIP</a>
-				<a class="button" href="<?php echo esc_url( $payments_csv_url ); ?>">دانلود خروجی CSV تراکنش‌های مالی</a>
+			<p style="display:flex;flex-wrap:wrap;gap:6px;">
+				<a class="button button-primary" href="<?php echo esc_url( $leads_csv_url ); ?>">خروجی CSV سرنخ‌ها</a>
+				<a class="button" href="<?php echo esc_url( $owners_csv_url ); ?>">خروجی CSV صاحبان کسب‌وکار</a>
+				<a class="button" href="<?php echo esc_url( $campaigns_csv_url ); ?>">خروجی CSV کمپین‌های VIP</a>
+				<a class="button" href="<?php echo esc_url( $payments_csv_url ); ?>">خروجی CSV تراکنش‌های مالی</a>
+				<a class="button" href="<?php echo esc_url( $tickets_csv_url ); ?>">خروجی CSV تیکت‌ها</a>
+				<a class="button" href="<?php echo esc_url( $comms_csv_url ); ?>">خروجی CSV مکاتبات و تماس‌ها</a>
 			</p>
 		</div>
 
 		<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:18px 0;">
-			<div class="card"><h3>نرخ تبدیل سرنخ به مکان</h3><p style="font-size:24px;font-weight:700;color:#0f766e;"><?php echo esc_html( kojaqom_fa_digits( (string) $conversion_rate ) ); ?>٪</p><small><?php echo esc_html( number_format_i18n( $converted_leads ) . ' از ' . number_format_i18n( $total_leads ) ); ?></small></div>
-			<div class="card"><h3>مشترکین پکیج برگزیده/VIP</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( $vip_owners ) ); ?></p></div>
-			<div class="card"><h3>درآمد پرداخت‌های آنلاین تاییدشده</h3><p style="font-size:22px;font-weight:700;color:#0f766e;"><?php echo esc_html( number_format_i18n( $paid_revenue ) ); ?> <small>تومان</small></p></div>
-			<div class="card"><h3>مجموع بودجه کمپین‌ها</h3><p style="font-size:22px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $camp_agg->total_budget ?? 0 ) ) ); ?> <small>تومان</small></p></div>
-			<div class="card"><h3>نرخ کلیک کمپین‌ها (CTR)</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( kojaqom_fa_digits( (string) $ctr ) ); ?>٪</p><small><?php echo esc_html( number_format_i18n( (int) ( $camp_agg->total_clicks ?? 0 ) ) . ' کلیک / ' . number_format_i18n( (int) ( $camp_agg->total_imp ?? 0 ) ) . ' نمایش' ); ?></small></div>
-			<div class="card"><h3>کل بازدید صفحات مکان</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $geo_agg->views ?? 0 ) ) ); ?></p></div>
-			<div class="card"><h3>کل کلیک تماس و مسیریابی</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $geo_agg->phones ?? 0 ) + (int) ( $geo_agg->maps ?? 0 ) ) ); ?></p></div>
+			<div class="card"><h3>نرخ تبدیل سرنخ به مکان</h3><p style="font-size:24px;font-weight:700;color:#0f766e;"><?php echo esc_html( kojaqom_fa_digits( (string) $conversion_rate ) ); ?>٪</p><small><?php echo esc_html( number_format_i18n( $converted_leads ) . ' از ' . number_format_i18n( $total_leads ) . ' • ' . $range_scope ); ?></small></div>
+			<div class="card"><h3>مشترکین پکیج برگزیده/VIP</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( $vip_owners ) ); ?></p><small style="color:#64748b;">وضعیت فعلی</small></div>
+			<div class="card"><h3>درآمد پرداخت‌های آنلاین تاییدشده</h3><p style="font-size:22px;font-weight:700;color:#0f766e;"><?php echo esc_html( number_format_i18n( $paid_revenue ) ); ?> <small>تومان</small></p><small style="color:#64748b;"><?php echo esc_html( $range_scope ); ?></small></div>
+			<div class="card"><h3>مجموع بودجه کمپین‌ها</h3><p style="font-size:22px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $camp_agg->total_budget ?? 0 ) ) ); ?> <small>تومان</small></p><small style="color:#64748b;"><?php echo esc_html( $range_scope ); ?></small></div>
+			<div class="card"><h3>نرخ کلیک کمپین‌ها (CTR)</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( kojaqom_fa_digits( (string) $ctr ) ); ?>٪</p><small><?php echo esc_html( number_format_i18n( (int) ( $camp_agg->total_clicks ?? 0 ) ) . ' کلیک / ' . number_format_i18n( (int) ( $camp_agg->total_imp ?? 0 ) ) . ' نمایش • ' . $range_scope ); ?></small></div>
+			<div class="card"><h3>کل بازدید صفحات مکان</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $geo_agg->views ?? 0 ) ) ); ?></p><small style="color:#64748b;"><?php echo esc_html( $alltime_scope ); ?></small></div>
+			<div class="card"><h3>کل کلیک تماس و مسیریابی</h3><p style="font-size:24px;font-weight:700;"><?php echo esc_html( number_format_i18n( (int) ( $geo_agg->phones ?? 0 ) + (int) ( $geo_agg->maps ?? 0 ) ) ); ?></p><small style="color:#64748b;"><?php echo esc_html( $alltime_scope ); ?></small></div>
 		</div>
 
 		<h2>قیف فروش (توزیع سرنخ‌ها بر اساس مرحله)</h2>
@@ -346,10 +405,12 @@ function kojaqom_admin_render_reports(): void {
 			<tbody>
 				<?php if ( empty( $recent_txs ) ) : ?>
 					<tr><td colspan="9">هنوز تراکنش آنلاینی ثبت نشده است.</td></tr>
-				<?php else : foreach ( $recent_txs as $tx ) : ?>
+				<?php else : foreach ( $recent_txs as $tx ) :
+					$tx_owner_name = $owner_labels[ (int) $tx->owner_id ] ?? ( 'مالک #' . (int) $tx->owner_id );
+					?>
 					<tr>
 						<td>#<?php echo esc_html( (string) $tx->id ); ?></td>
-						<td>مالک #<?php echo esc_html( (string) $tx->owner_id ); ?> <?php echo $tx->place_id ? '• ' . esc_html( get_the_title( (int) $tx->place_id ) ) : ''; ?></td>
+						<td><strong><?php echo esc_html( $tx_owner_name ); ?></strong> <?php echo $tx->place_id ? '• ' . esc_html( get_the_title( (int) $tx->place_id ) ) : ''; ?></td>
 						<td><?php echo esc_html( kojaqom_label( 'plan', (string) $tx->plan_type ) ); ?></td>
 						<td><?php echo esc_html( kojaqom_label( 'gateway', (string) $tx->gateway ) ); ?></td>
 						<td><?php echo esc_html( number_format_i18n( (int) $tx->amount_toman ) ); ?></td>

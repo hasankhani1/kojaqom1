@@ -228,19 +228,6 @@ function kojaqom_core_register_roles( bool $force_reset = false ): void {
 		}
 	}
 
-	// Clean up deprecated granular role slugs from v1.x installs.
-	$legacy_roles = array(
-		'kojaqom_sales_supervisor',
-		'kojaqom_crm_agent',
-		'kojaqom_support_agent',
-		'kojaqom_content_editor',
-		'kojaqom_ads_manager',
-		'kojaqom_viewer',
-	);
-	foreach ( $legacy_roles as $old_slug ) {
-		remove_role( $old_slug );
-	}
-
 	$custom_saved     = (bool) get_option( 'kojaqom_custom_roles_saved', false );
 	$role_definitions = kojaqom_get_default_role_definitions();
 

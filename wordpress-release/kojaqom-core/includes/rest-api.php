@@ -111,13 +111,35 @@ add_action(
 			)
 		);
 
-		// Business Portal (Owner Authenticated): Add Branch.
+		// Business Portal (Owner Authenticated): Add, Update & Delete Branch.
 		register_rest_route(
 			$ns,
 			'/portal/branches',
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'kojaqom_rest_portal_add_branch',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/portal/branches/(?P<id>\d+)/update',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_portal_update_branch',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/portal/branches/(?P<id>\d+)/delete',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_portal_delete_branch',
 				'permission_callback' => static function (): bool {
 					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
 				},
@@ -189,13 +211,24 @@ add_action(
 			)
 		);
 
-		// Business Portal (Owner Authenticated): Upload Featured or Gallery Photo (ownership verified).
+		// Business Portal (Owner Authenticated): Upload or Delete Featured/Gallery Photo (ownership verified).
 		register_rest_route(
 			$ns,
 			'/portal/places/(?P<id>\d+)/media',
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'kojaqom_rest_portal_upload_place_media',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/portal/places/(?P<id>\d+)/media/delete',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_portal_delete_place_media',
 				'permission_callback' => static function (): bool {
 					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
 				},
@@ -648,6 +681,9 @@ function kojaqom_rest_create_submission( WP_REST_Request $request ): WP_REST_Res
 	if ( ! kojaqom_check_rate_limit( 'submission', 10, 600 ) ) {
 		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های شما بیش از حد مجاز است. دقایقی دیگر تلاش کنید.' ), 429 );
 	}
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
+	}
 
 	$business_name = mb_substr( sanitize_text_field( (string) $request->get_param( 'business_name' ) ), 0, 180 );
 	$owner_name    = mb_substr( sanitize_text_field( (string) $request->get_param( 'owner_name' ) ), 0, 180 );
@@ -742,6 +778,9 @@ function kojaqom_rest_create_report( WP_REST_Request $request ): WP_REST_Respons
 	if ( ! kojaqom_check_rate_limit( 'report', 10, 600 ) ) {
 		return new WP_REST_Response( array( 'error' => 'درخواست‌های شما بیش از حد مجاز است.' ), 429 );
 	}
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
+	}
 
 	$place_id = absint( $request->get_param( 'place_id' ) );
 	$reason   = mb_substr( sanitize_text_field( (string) $request->get_param( 'reason' ) ), 0, 120 );
@@ -813,6 +852,9 @@ function kojaqom_rest_create_claim_request( WP_REST_Request $request ): WP_REST_
 	}
 	if ( ! kojaqom_check_rate_limit( 'claim', 8, 600 ) ) {
 		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های شما بیش از حد مجاز است.' ), 429 );
+	}
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
 	}
 
 	$place_id       = absint( $request->get_param( 'place_id' ) );
@@ -914,6 +956,9 @@ function kojaqom_rest_create_contact_message( WP_REST_Request $request ): WP_RES
 	}
 	if ( ! kojaqom_check_rate_limit( 'contact', 8, 600 ) ) {
 		return new WP_REST_Response( array( 'error' => 'تعداد پیام‌های ارسالی بیش از حد مجاز است.' ), 429 );
+	}
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
 	}
 
 	$name    = mb_substr( sanitize_text_field( (string) $request->get_param( 'name' ) ), 0, 160 );
@@ -1022,6 +1067,76 @@ function kojaqom_rest_portal_add_branch( WP_REST_Request $request ): WP_REST_Res
 		),
 		201
 	);
+}
+
+/**
+ * POST /kojaqom/v1/portal/branches/{id}/update
+ * Allows verified active owners (or CRM owner managers) to edit an owned branch.
+ */
+function kojaqom_rest_portal_update_branch( WP_REST_Request $request ): WP_REST_Response {
+	global $wpdb;
+	$t         = kojaqom_get_tables();
+	$branch_id = absint( $request['id'] );
+	$branch    = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['branches']} WHERE id = %d", $branch_id ) );
+	if ( ! $branch ) {
+		return new WP_REST_Response( array( 'error' => 'شعبه مورد نظر یافت نشد.' ), 404 );
+	}
+
+	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
+	$is_admin = current_user_can( 'kojaqom_manage_owners' );
+	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || (int) $branch->owner_id !== (int) $owner->id ) ) {
+		return new WP_REST_Response( array( 'error' => 'شما مجاز به ویرایش این شعبه نیستید.' ), 403 );
+	}
+
+	$title   = mb_substr( sanitize_text_field( (string) $request->get_param( 'title' ) ), 0, 180 );
+	$manager = mb_substr( sanitize_text_field( (string) $request->get_param( 'manager_name' ) ), 0, 160 );
+	$phone   = mb_substr( sanitize_text_field( (string) $request->get_param( 'phone' ) ), 0, 36 );
+	$address = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'address' ) ), 0, 500 );
+	$hours   = mb_substr( sanitize_text_field( (string) $request->get_param( 'working_hours_label' ) ), 0, 180 );
+
+	if ( '' === $title || '' === $address ) {
+		return new WP_REST_Response( array( 'error' => 'عنوان شعبه و نشانی الزامی است.' ), 400 );
+	}
+
+	$wpdb->update(
+		$t['branches'],
+		array(
+			'title'               => $title,
+			'manager_name'        => $manager,
+			'phone'               => $phone,
+			'address'             => $address,
+			'working_hours_label' => $hours,
+		),
+		array( 'id' => $branch_id ),
+		array( '%s', '%s', '%s', '%s', '%s' ),
+		array( '%d' )
+	);
+
+	return new WP_REST_Response( array( 'ok' => true, 'message' => 'اطلاعات شعبه با موفقیت ویرایش شد.' ), 200 );
+}
+
+/**
+ * POST /kojaqom/v1/portal/branches/{id}/delete
+ * Allows verified active owners (or CRM owner managers) to delete an owned branch.
+ */
+function kojaqom_rest_portal_delete_branch( WP_REST_Request $request ): WP_REST_Response {
+	global $wpdb;
+	$t         = kojaqom_get_tables();
+	$branch_id = absint( $request['id'] );
+	$branch    = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['branches']} WHERE id = %d", $branch_id ) );
+	if ( ! $branch ) {
+		return new WP_REST_Response( array( 'error' => 'شعبه مورد نظر یافت نشد.' ), 404 );
+	}
+
+	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
+	$is_admin = current_user_can( 'kojaqom_manage_owners' );
+	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || (int) $branch->owner_id !== (int) $owner->id ) ) {
+		return new WP_REST_Response( array( 'error' => 'شما مجاز به حذف این شعبه نیستید.' ), 403 );
+	}
+
+	$wpdb->delete( $t['branches'], array( 'id' => $branch_id ), array( '%d' ) );
+
+	return new WP_REST_Response( array( 'ok' => true, 'message' => 'شعبه با موفقیت حذف شد.' ), 200 );
 }
 
 /**
@@ -1368,6 +1483,15 @@ function kojaqom_rest_portal_upload_place_media( WP_REST_Request $request ): WP_
 		return new WP_REST_Response( array( 'error' => 'فقط فایل‌های تصویری معتبر با فرمت JPG، PNG یا WebP مجاز هستند.' ), 400 );
 	}
 
+	$target = sanitize_key( (string) $request->get_param( 'target' ) );
+	if ( 'gallery' === $target ) {
+		$existing_raw = (string) get_post_meta( $place_id, '_kojaqom_gallery_ids', true );
+		$ids_check    = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $existing_raw ) ) ) ) );
+		if ( count( $ids_check ) >= 8 ) {
+			return new WP_REST_Response( array( 'error' => 'سقف ۸ تصویر در گالری مکان تکمیل شده است. ابتدا یکی از تصاویر فعلی را حذف کنید.' ), 400 );
+		}
+	}
+
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/image.php';
 	require_once ABSPATH . 'wp-admin/includes/media.php';
@@ -1402,15 +1526,11 @@ function kojaqom_rest_portal_upload_place_media( WP_REST_Request $request ): WP_
 		wp_update_attachment_metadata( (int) $att_id, $meta );
 	}
 
-	$target = sanitize_key( (string) $request->get_param( 'target' ) );
 	if ( 'gallery' === $target ) {
 		$existing_raw = (string) get_post_meta( $place_id, '_kojaqom_gallery_ids', true );
 		$ids          = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $existing_raw ) ) ) ) );
-		if ( count( $ids ) >= 8 ) {
-			return new WP_REST_Response( array( 'error' => 'سقف ۸ تصویر در گالری مکان تکمیل شده است.' ), 400 );
-		}
-		$ids[] = (int) $att_id;
-		update_post_meta( $place_id, '_kojaqom_gallery_ids', implode( ',', $ids ) );
+		$ids[]        = (int) $att_id;
+		update_post_meta( $place_id, '_kojaqom_gallery_ids', implode( ',', array_slice( $ids, 0, 8 ) ) );
 		$msg = 'تصویر جدید به گالری مکان اضافه شد.';
 	} else {
 		set_post_thumbnail( $place_id, (int) $att_id );
@@ -1429,9 +1549,50 @@ function kojaqom_rest_portal_upload_place_media( WP_REST_Request $request ): WP_
 }
 
 /**
- * Helper: Locate WordPress user ID for an Iranian mobile number (matches owners table via normalized phone).
+ * POST /kojaqom/v1/portal/places/{id}/media/delete
+ * Allows verified active owners (or authorized staff) to remove a gallery image from their place.
  */
-function kojaqom_find_wp_user_by_mobile( string $mobile ): int {
+function kojaqom_rest_portal_delete_place_media( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'media_delete_' . get_current_user_id(), 30, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های حذف بیش از حد مجاز است.' ), 429 );
+	}
+
+	$place_id = absint( $request['id'] );
+	$att_id   = absint( $request->get_param( 'attachment_id' ) );
+	if ( $place_id <= 0 || 'kojaqom_place' !== get_post_type( $place_id ) || $att_id <= 0 ) {
+		return new WP_REST_Response( array( 'error' => 'مکان یا شناسه تصویر نامعتبر است.' ), 400 );
+	}
+
+	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
+	$is_admin = current_user_can( 'edit_post', $place_id ) || current_user_can( 'kojaqom_manage_owners' );
+	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || ! kojaqom_owner_owns_place( (int) $owner->id, $place_id ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'شما مجاز به حذف تصویر این مکان نیستید.' ), 403 );
+	}
+
+	$existing_raw = (string) get_post_meta( $place_id, '_kojaqom_gallery_ids', true );
+	$ids          = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $existing_raw ) ) ) ) );
+	if ( ! in_array( $att_id, $ids, true ) ) {
+		return new WP_REST_Response( array( 'error' => 'این تصویر در گالری مکان یافت نشد.' ), 404 );
+	}
+
+	$remaining = array_values( array_diff( $ids, array( $att_id ) ) );
+	update_post_meta( $place_id, '_kojaqom_gallery_ids', implode( ',', $remaining ) );
+
+	return new WP_REST_Response(
+		array(
+			'ok'      => true,
+			'message' => 'تصویر از گالری مکان حذف شد.',
+		),
+		200
+	);
+}
+
+/**
+ * Helper: Locate non-admin WordPress user ID for an Iranian mobile number.
+ * Checks active business owners first; when `$portal_only` is false (e.g. `/my-account/`),
+ * also checks `kojaqom_mobile` user meta. Always excludes `manage_options` administrators.
+ */
+function kojaqom_find_wp_user_by_mobile( string $mobile, bool $portal_only = true ): int {
 	$norm = function_exists( 'kojaqom_normalize_iran_mobile' ) ? kojaqom_normalize_iran_mobile( $mobile ) : '';
 	if ( '' === $norm ) {
 		return 0;
@@ -1447,6 +1608,24 @@ function kojaqom_find_wp_user_by_mobile( string $mobile ): int {
 			}
 		}
 	}
+
+	if ( ! $portal_only && function_exists( 'get_users' ) ) {
+		$matched = get_users(
+			array(
+				'meta_key'   => 'kojaqom_mobile',
+				'meta_value' => $norm,
+				'number'     => 1,
+				'fields'     => 'ID',
+			)
+		);
+		if ( ! empty( $matched ) ) {
+			$uid = (int) $matched[0];
+			if ( $uid > 0 && ! user_can( $uid, 'manage_options' ) ) {
+				return $uid;
+			}
+		}
+	}
+
 	return 0;
 }
 
@@ -1460,13 +1639,16 @@ function kojaqom_rest_auth_otp_request( WP_REST_Request $request ): WP_REST_Resp
 	if ( ! kojaqom_check_rate_limit( 'otp_req', 5, 600 ) ) {
 		return new WP_REST_Response( array( 'error' => 'تعداد درخواست کد تایید بیش از حد مجاز است. لطفاً ۱۰ دقیقه صبر کنید.' ), 429 );
 	}
-
-	$settings = kojaqom_get_site_settings();
-	if ( empty( $settings['sms_provider'] ) || ! function_exists( 'kojaqom_send_sms' ) ) {
-		return new WP_REST_Response( array( 'error' => 'ورود با پیامک در تنظیمات سامانه فعال نشده است.' ), 400 );
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
 	}
 
-	$mobile = kojaqom_normalize_iran_mobile( (string) $request->get_param( 'phone' ) );
+	if ( ! function_exists( 'kojaqom_is_sms_ready' ) || ! kojaqom_is_sms_ready() || ! function_exists( 'kojaqom_send_sms' ) ) {
+		return new WP_REST_Response( array( 'error' => 'ورود با پیامک در تنظیمات سامانه فعال یا پیکربندی نشده است.' ), 400 );
+	}
+
+	$mobile  = kojaqom_normalize_iran_mobile( (string) $request->get_param( 'phone' ) );
+	$context = 'account' === sanitize_key( (string) $request->get_param( 'context' ) ) ? 'account' : 'portal';
 	if ( '' === $mobile ) {
 		return new WP_REST_Response( array( 'error' => 'شماره موبایل معتبر وارد کنید (مثال: 09123456789).' ), 400 );
 	}
@@ -1475,10 +1657,10 @@ function kojaqom_rest_auth_otp_request( WP_REST_Request $request ): WP_REST_Resp
 		return new WP_REST_Response( array( 'error' => 'کد تایید اخیراً ارسال شده است. لطفاً چند دقیقه دیگر مجدداً تلاش کنید.' ), 429 );
 	}
 
-	$wp_user_id = kojaqom_find_wp_user_by_mobile( $mobile );
+	$wp_user_id = kojaqom_find_wp_user_by_mobile( $mobile, 'portal' === $context );
 	if ( $wp_user_id <= 0 ) {
-		// Generic response to avoid enumerating registered owner phone numbers.
-		return new WP_REST_Response( array( 'ok' => true, 'message' => 'در صورت ثبت بودن شماره موبایل در پنل اصناف، کد تایید ۶ رقمی ارسال شد.' ), 200 );
+		// Generic response to avoid enumerating registered phone numbers.
+		return new WP_REST_Response( array( 'ok' => true, 'message' => 'در صورت ثبت بودن شماره موبایل در سامانه، کد تایید ۶ رقمی ارسال شد.' ), 200 );
 	}
 
 	$code = (string) random_int( 100000, 999999 );
@@ -1487,6 +1669,7 @@ function kojaqom_rest_auth_otp_request( WP_REST_Request $request ): WP_REST_Resp
 		array(
 			'hash'     => wp_hash_password( $code ),
 			'user_id'  => $wp_user_id,
+			'context'  => $context,
 			'attempts' => 0,
 		),
 		5 * MINUTE_IN_SECONDS
@@ -1494,7 +1677,7 @@ function kojaqom_rest_auth_otp_request( WP_REST_Request $request ): WP_REST_Resp
 
 	$sent = kojaqom_send_sms(
 		$mobile,
-		sprintf( 'کد ورود یک‌بارمصرف شما به پنل کسب‌وکار کجاقم: %s (اعتبار ۵ دقیقه)', $code ),
+		sprintf( 'کد ورود یک‌بارمصرف شما به کجاقم: %s (اعتبار ۵ دقیقه)', $code ),
 		array(
 			'event'  => 'auth.otp',
 			'tokens' => array( $code ),
@@ -1505,11 +1688,11 @@ function kojaqom_rest_auth_otp_request( WP_REST_Request $request ): WP_REST_Resp
 		return new WP_REST_Response( array( 'error' => 'ارسال پیامک تایید با خطا مواجه شد. لطفاً با نام کاربری و رمز عبور وارد شوید.' ), 500 );
 	}
 
-	return new WP_REST_Response( array( 'ok' => true, 'message' => 'در صورت ثبت بودن شماره موبایل در پنل اصناف، کد تایید ۶ رقمی ارسال شد.' ), 200 );
+	return new WP_REST_Response( array( 'ok' => true, 'message' => 'در صورت ثبت بودن شماره موبایل در سامانه، کد تایید ۶ رقمی ارسال شد.' ), 200 );
 }
 
 /**
- * POST /kojaqom/v1/auth/otp-verify - Verify 6-digit SMS OTP code and sign the business owner in.
+ * POST /kojaqom/v1/auth/otp-verify - Verify 6-digit SMS OTP code and sign the user in.
  */
 function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Response {
 	if ( ! kojaqom_check_rate_limit( 'otp_verify', 10, 600 ) ) {
@@ -1545,13 +1728,16 @@ function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Respo
 	}
 
 	delete_transient( $tkey );
-	$uid = (int) $data['user_id'];
+	$uid     = (int) $data['user_id'];
+	$context = 'account' === ( $data['context'] ?? 'portal' ) ? 'account' : 'portal';
 	if ( user_can( $uid, 'manage_options' ) ) {
 		return new WP_REST_Response( array( 'error' => 'ورود مدیران کل تنها از طریق نام کاربری و رمز عبور مجاز است.' ), 403 );
 	}
-	$owner = kojaqom_get_owner_by_wp_user( $uid );
-	if ( ! $owner || ! kojaqom_is_owner_portal_active( $owner ) ) {
-		return new WP_REST_Response( array( 'error' => 'دسترسی پنل کسب‌وکار برای این حساب فعال نیست.' ), 403 );
+	if ( 'portal' === $context ) {
+		$owner = kojaqom_get_owner_by_wp_user( $uid );
+		if ( ! $owner || ! kojaqom_is_owner_portal_active( $owner ) ) {
+			return new WP_REST_Response( array( 'error' => 'دسترسی پنل کسب‌وکار برای این حساب فعال نیست.' ), 403 );
+		}
 	}
 
 	$wp_user = get_userdata( $uid );
@@ -1569,16 +1755,20 @@ function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Respo
 				'status'    => 'ok',
 				'actor_id'  => $uid,
 				'recipient' => $mobile,
-				'summary'   => 'ورود موفق صاحب کسب‌وکار به پرتال از طریق رمز یک‌بارمصرف پیامکی.',
+				'summary'   => 'ورود موفق کاربر از طریق رمز یک‌بارمصرف پیامکی.',
 			)
 		);
 	}
 
+	$redirect = 'account' === $context
+		? kojaqom_get_page_url( 'account', 'my-account' )
+		: kojaqom_get_page_url( 'business_portal', 'business-portal' );
+
 	return new WP_REST_Response(
 		array(
 			'ok'       => true,
-			'message'  => 'ورود با موفقیت انجام شد. در حال انتقال به پرتال...',
-			'redirect' => kojaqom_get_page_url( 'business_portal', 'business-portal' ),
+			'message'  => 'ورود با موفقیت انجام شد. در حال انتقال...',
+			'redirect' => $redirect,
 		),
 		200
 	);
