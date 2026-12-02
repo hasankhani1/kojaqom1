@@ -34,6 +34,7 @@ require_once KOJAQOM_CORE_DIR . 'includes/metaboxes.php';
 require_once KOJAQOM_CORE_DIR . 'includes/owner-reviews.php';
 require_once KOJAQOM_CORE_DIR . 'includes/payments-hook.php';
 require_once KOJAQOM_CORE_DIR . 'includes/pages-cms.php';
+require_once KOJAQOM_CORE_DIR . 'includes/jwt-auth.php';
 require_once KOJAQOM_CORE_DIR . 'includes/rest-api.php';
 require_once KOJAQOM_CORE_DIR . 'includes/crm-automation.php';
 require_once KOJAQOM_CORE_DIR . 'includes/seed-demo-data.php';
@@ -202,6 +203,10 @@ function kojaqom_get_site_settings(): array {
 		'melipayamak_body_id_expiry'  => '',
 		'turnstile_site_key'          => '',
 		'turnstile_secret_key'        => '',
+		'jwt_auth_enabled'            => 1,
+		'jwt_access_ttl_minutes'      => 60,
+		'jwt_refresh_ttl_days'        => 14,
+		'jwt_cors_origins'            => '',
 	);
 
 	$saved = get_option( 'kojaqom_site_settings', array() );

@@ -280,6 +280,37 @@ add_action(
 				'melipayamak_body_id_expiry'  => preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['melipayamak_body_id_expiry'] ?? '' ) ) ),
 				'turnstile_site_key'          => sanitize_text_field( wp_unslash( $_POST['turnstile_site_key'] ?? '' ) ),
 				'turnstile_secret_key'        => $resolve_secret( 'turnstile_secret_key', 'clear_turnstile_secret_key' ),
+				'jwt_auth_enabled'            => ! empty( $_POST['jwt_auth_enabled'] ) ? 1 : 0,
+				'jwt_access_ttl_minutes'      => max( 5, min( 1440, absint( $_POST['jwt_access_ttl_minutes'] ?? 60 ) ) ),
+				'jwt_refresh_ttl_days'        => max( 1, min( 90, absint( $_POST['jwt_refresh_ttl_days'] ?? 14 ) ) ),
+				'jwt_cors_origins'            => implode(
+					"\n",
+					array_values(
+						array_unique(
+							array_filter(
+								array_map(
+									static function ( $line ): string {
+										$u = trim( (string) $line );
+										if ( '' === $u || '*' === $u ) {
+											return '';
+										}
+										$p = wp_parse_url( $u );
+										if ( ! is_array( $p ) || empty( $p['scheme'] ) || empty( $p['host'] ) ) {
+											return '';
+										}
+										$sch = strtolower( (string) $p['scheme'] );
+										if ( ! in_array( $sch, array( 'http', 'https' ), true ) ) {
+											return '';
+										}
+										$port = ! empty( $p['port'] ) ? ':' . (int) $p['port'] : '';
+										return $sch . '://' . strtolower( (string) $p['host'] ) . $port;
+									},
+									preg_split( '/[\r\n,]+/', (string) wp_unslash( $_POST['jwt_cors_origins'] ?? '' ) ) ?: array()
+								)
+							)
+						)
+					)
+				),
 			);
 
 			update_option( 'kojaqom_site_settings', $updated );
@@ -342,6 +373,20 @@ add_action(
 				set_transient( 'kojaqom_admin_notice', $msg, 30 );
 			} else {
 				set_transient( 'kojaqom_admin_notice', 'خطا در ارسال پیامک آزمایشی: ' . (string) ( $res['error'] ?? 'نامشخص' ), 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings' ) );
+			exit;
+		}
+
+		// 2b2. Rotate JWT Signing Secret (immediately invalidates all issued Bearer/Refresh tokens).
+		if ( 'rotate_jwt_secret' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_rotate_jwt_nonce' );
+			if ( function_exists( 'kojaqom_jwt_rotate_secret' ) ) {
+				kojaqom_jwt_rotate_secret( true );
+				set_transient( 'kojaqom_admin_notice', 'کلید امضای JWT با موفقیت چرخش داده شد. تمامی توکن‌های صادرشده قبلی فوراً باطل شدند.', 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings' ) );
 			exit;
@@ -3670,8 +3715,71 @@ function kojaqom_admin_render_settings(): void {
 				</table>
 			</div>
 
+			<div class="card" style="max-width:960px;margin-bottom:20px;border-right:4px solid #0284c7;">
+				<h2>احراز هویت JWT برای WP REST API (موبایل و کلاینت‌های API)</h2>
+				<p class="description">
+					پیاده‌سازی استاندارد <strong>HS256</strong> سازگار با مسیرهای <code>/wp-json/jwt-auth/v1/token</code> و <code>/wp-json/jwt-auth/v1/token/validate</code> به همراه توکن تمدید چرخشی (<code>/wp-json/kojaqom/v1/jwt/refresh</code>)، لغو فوری (<code>/wp-json/kojaqom/v1/jwt/revoke</code>) و پروفایل (<code>/wp-json/kojaqom/v1/jwt/me</code>).
+				</p>
+				<?php
+				$jwt_from_const = ( defined( 'JWT_AUTH_SECRET_KEY' ) && strlen( trim( (string) JWT_AUTH_SECRET_KEY ) ) >= 32 )
+					|| ( defined( 'KOJAQOM_JWT_AUTH_SECRET_KEY' ) && strlen( trim( (string) KOJAQOM_JWT_AUTH_SECRET_KEY ) ) >= 32 );
+				?>
+				<table class="form-table" role="presentation">
+					<tr>
+						<th>وضعیت احراز هویت JWT</th>
+						<td>
+							<label><input type="checkbox" name="jwt_auth_enabled" value="1" <?php checked( ! isset( $s['jwt_auth_enabled'] ) || ! empty( $s['jwt_auth_enabled'] ) ); ?> /> <strong>فعال‌سازی احراز هویت Bearer JWT روی WP REST API</strong></label>
+							<p class="description">
+								<?php if ( $jwt_from_const ) : ?>
+									<span style="color:#0f766e;font-weight:600;">✓ کلید امضای JWT از طریق ثابت <code>wp-config.php</code> تعریف شده است.</span>
+								<?php else : ?>
+									<span style="color:#0f766e;font-weight:600;">✓ کلید امضای ۹۶ کاراکتری تصادفی (CSPRNG) به صورت رمزنگاری‌شده (AES-256-GCM) در دیتابیس نگهداری می‌شود.</span>
+								<?php endif; ?>
+							</p>
+						</td>
+					</tr>
+					<tr>
+						<th>مدت اعتبار توکن‌ها</th>
+						<td>
+							اعتبار Access Token (دقیقه): <input type="number" name="jwt_access_ttl_minutes" min="5" max="1440" value="<?php echo esc_attr( (string) ( $s['jwt_access_ttl_minutes'] ?? 60 ) ); ?>" style="width:90px;" />
+							&nbsp;&nbsp;
+							اعتبار Refresh Token (روز): <input type="number" name="jwt_refresh_ttl_days" min="1" max="90" value="<?php echo esc_attr( (string) ( $s['jwt_refresh_ttl_days'] ?? 14 ) ); ?>" style="width:80px;" />
+							<p class="description">توصیه امنیتی: Access Token کوتاه‌مدت (۶۰ دقیقه) و Refresh Token یک‌بارمصرف با چرخش خودکار (۱۴ روز). با تغییر رمز عبور کاربر، همه توکن‌های JWT او خودکار باطل می‌شوند.</p>
+						</td>
+					</tr>
+					<tr>
+						<th>دامنه‌های مجاز CORS (اختیاری)</th>
+						<td>
+							<textarea name="jwt_cors_origins" dir="ltr" rows="3" class="large-text" placeholder="https://app.kojaqom.ir&#10;https://m.kojaqom.ir"><?php echo esc_textarea( (string) ( $s['jwt_cors_origins'] ?? '' ) ); ?></textarea>
+							<p class="description">هر خط یک Origin کامل (فقط <code>https://...</code>؛ استفاده از <code>*</code> به دلایل امنیتی مجاز نیست). برای اپلیکیشن موبایل بومی خالی بگذارید.</p>
+						</td>
+					</tr>
+					<tr>
+						<th>تنظیم هاست cPanel (Apache / LiteSpeed)</th>
+						<td>
+							<p class="description">در برخی هاست‌های اشتراکی cPanel، وب‌سرور Apache هدر <code>Authorization</code> را قبل از PHP حذف می‌کند. برای اطمینان از عملکرد بی‌نقص JWT این ۲ خط را در ابتدای فایل <code>.htaccess</code> وردپرس قرار دهید:</p>
+							<pre dir="ltr" style="background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;overflow:auto;font-size:12px;">RewriteEngine On
+RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]</pre>
+						</td>
+					</tr>
+				</table>
+			</div>
+
 			<?php submit_button( 'ذخیره تمامی تنظیمات کجاقم' ); ?>
 		</form>
+
+		<?php if ( ! $jwt_from_const ) : ?>
+			<div class="card" style="max-width:960px;margin-top:16px;">
+				<h2>چرخش کلید امضای JWT (لغو سراسری تمام توکن‌ها)</h2>
+				<p class="description">در صورت نیاز به خروج اجباری تمام اپلیکیشن‌ها و کلاینت‌های متصل به REST API، با کلیک روی دکمه زیر کلید امضای HS256 فوراً بازتولید می‌شود.</p>
+				<form method="post" onsubmit="return confirm('آیا مطمئن هستید؟ تمامی توکن‌های JWT فعلی کاربران فوراً باطل خواهند شد.');">
+					<?php wp_nonce_field( 'kojaqom_rotate_jwt_nonce' ); ?>
+					<input type="hidden" name="kojaqom_admin_action" value="rotate_jwt_secret" />
+					<button type="submit" class="button button-secondary">چرخش فوری کلید امضای JWT</button>
+				</form>
+			</div>
+		<?php endif; ?>
 
 		<div class="card" style="max-width:960px;margin-top:16px;">
 			<h2>ارسال پیامک آزمایشی (تست اتصال ملی‌پیامک / کاوه‌نگار)</h2>

@@ -484,6 +484,9 @@ function kojaqom_check_rate_limit( string $bucket, int $max_requests = 15, int $
  * GET /kojaqom/v1/places (supports SQL bounding-box, SQL Haversine radius, and pagination).
  */
 function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'places_query', 120, 60 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های جستجو بیش از حد مجاز است. لطفاً کمی صبر کنید.' ), 429 );
+	}
 	global $wpdb;
 	$t = kojaqom_get_tables();
 
@@ -1163,6 +1166,9 @@ function kojaqom_rest_get_user_bookmarks(): WP_REST_Response {
  */
 function kojaqom_rest_save_user_bookmarks( WP_REST_Request $request ): WP_REST_Response {
 	$uid  = get_current_user_id();
+	if ( ! kojaqom_check_rate_limit( 'bookmarks_' . $uid, 60, 300 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های ذخیره نشانک بیش از حد مجاز است.' ), 429 );
+	}
 	$list = $request->get_param( 'ids' );
 	if ( ! is_array( $list ) ) {
 		return new WP_REST_Response( array( 'error' => 'لیست نشان‌شده‌ها نامعتبر است.' ), 400 );
@@ -1232,6 +1238,9 @@ function kojaqom_rest_create_contact_message( WP_REST_Request $request ): WP_RES
  * POST /kojaqom/v1/portal/branches
  */
 function kojaqom_rest_portal_add_branch( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_branch_add_' . get_current_user_id(), 20, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های ثبت شعبه بیش از حد مجاز است.' ), 429 );
+	}
 	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
 	$is_admin = current_user_can( 'kojaqom_manage_owners' );
 	if ( ! $is_admin && ! kojaqom_is_owner_portal_active( $owner ) ) {
@@ -1388,6 +1397,9 @@ function kojaqom_rest_portal_update_branch( WP_REST_Request $request ): WP_REST_
  * Allows verified active owners (or CRM owner managers) to delete an owned branch.
  */
 function kojaqom_rest_portal_delete_branch( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_branch_del_' . get_current_user_id(), 25, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های حذف شعبه بیش از حد مجاز است.' ), 429 );
+	}
 	global $wpdb;
 	$t         = kojaqom_get_tables();
 	$branch_id = absint( $request['id'] );
@@ -1411,6 +1423,9 @@ function kojaqom_rest_portal_delete_branch( WP_REST_Request $request ): WP_REST_
  * POST /kojaqom/v1/portal/tickets
  */
 function kojaqom_rest_portal_create_ticket( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_ticket_' . get_current_user_id(), 12, 900 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد تیکت‌های ارسالی در ۱۵ دقیقه گذشته به سقف مجاز رسیده است.' ), 429 );
+	}
 	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
 	$is_admin = current_user_can( 'kojaqom_manage_tickets' );
 	$can_tk   = function_exists( 'kojaqom_can_owner_use_tickets' ) ? kojaqom_can_owner_use_tickets( $owner ) : kojaqom_is_owner_portal_active( $owner );
@@ -1524,6 +1539,9 @@ function kojaqom_rest_portal_create_ticket( WP_REST_Request $request ): WP_REST_
  * POST /kojaqom/v1/portal/tickets/{id}/reply
  */
 function kojaqom_rest_portal_reply_ticket( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_tk_reply_' . get_current_user_id(), 20, 600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد پاسخ‌های ارسالی بیش از حد مجاز است.' ), 429 );
+	}
 	global $wpdb;
 	$t         = kojaqom_get_tables();
 	$ticket_id = absint( $request['id'] );
@@ -1787,6 +1805,9 @@ function kojaqom_rest_user_reply_ticket( WP_REST_Request $request ): WP_REST_Res
  * POST /kojaqom/v1/portal/reviews/{id}/reply
  */
 function kojaqom_rest_portal_reply_review( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_rev_reply_' . get_current_user_id(), 25, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد پاسخ‌های ثبت‌شده به دیدگاه‌ها بیش از حد مجاز است.' ), 429 );
+	}
 	$comment_id = absint( $request['id'] );
 	$reply_text = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'reply' ) ), 0, 2000 );
 	$comment    = get_comment( $comment_id );
@@ -1861,8 +1882,26 @@ function kojaqom_rest_portal_checkout( WP_REST_Request $request ): WP_REST_Respo
 		return new WP_REST_Response( array( 'error' => 'مکان انتخابی متعلق به شما نیست.' ), 403 );
 	}
 
+	// Idempotency-Key header support: safely returns the exact same checkout URL on accidental client/proxy retries.
+	$raw_idem = method_exists( $request, 'get_header' ) ? trim( (string) $request->get_header( 'idempotency-key' ) ) : '';
+	if ( '' === $raw_idem ) {
+		$raw_idem = trim( (string) $request->get_param( 'idempotency_key' ) );
+	}
+	$idem_clean = preg_replace( '/[^A-Za-z0-9_\-]/', '', $raw_idem );
+	$idem_tkey  = '' !== $idem_clean ? 'kq_idem_' . md5( get_current_user_id() . '|' . $place_id . '|' . $plan_type . '|' . $idem_clean ) : '';
+	if ( '' !== $idem_tkey ) {
+		$cached = get_transient( $idem_tkey );
+		if ( is_array( $cached ) && ! empty( $cached['ok'] ) && ! empty( $cached['payment_url'] ) ) {
+			return new WP_REST_Response( $cached, 200 );
+		}
+	}
+
 	$result = kojaqom_initiate_plan_payment( (int) $owner->id, $place_id, $plan_type, $gateway );
-	return new WP_REST_Response( $result, ! empty( $result['ok'] ) ? 200 : 400 );
+	if ( '' !== $idem_tkey && ! empty( $result['ok'] ) && ! empty( $result['payment_url'] ) ) {
+		set_transient( $idem_tkey, $result, 120 );
+	}
+	$status = ! empty( $result['ok'] ) ? 200 : ( in_array( (string) ( $result['code'] ?? '' ), array( 'plan_already_active', 'active_higher_plan', 'recent_paid_duplicate', 'pending_checkout_exists', 'checkout_in_progress' ), true ) ? 409 : 400 );
+	return new WP_REST_Response( $result, $status );
 }
 
 /**
@@ -1870,6 +1909,9 @@ function kojaqom_rest_portal_checkout( WP_REST_Request $request ): WP_REST_Respo
  * Allows verified active business owners to directly update basic contact/social info of their own place.
  */
 function kojaqom_rest_portal_update_place( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_place_upd_' . get_current_user_id(), 30, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های ویرایش اطلاعات کسب‌وکار بیش از حد مجاز است.' ), 429 );
+	}
 	$place_id = absint( $request['id'] );
 	if ( $place_id <= 0 || 'kojaqom_place' !== get_post_type( $place_id ) ) {
 		return new WP_REST_Response( array( 'error' => 'مکان یافت نشد.' ), 404 );
@@ -2557,6 +2599,9 @@ function kojaqom_rest_portal_create_offer( WP_REST_Request $request ): WP_REST_R
  * Allows active owner (or CRM campaign manager) to delete an owned timed offer.
  */
 function kojaqom_rest_portal_delete_offer( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_offer_del_' . get_current_user_id(), 25, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های حذف تخفیف بیش از حد مجاز است.' ), 429 );
+	}
 	global $wpdb;
 	$t        = kojaqom_get_tables();
 	$offer_id = absint( $request['id'] );
@@ -2953,6 +2998,9 @@ function kojaqom_rest_account_update_profile( WP_REST_Request $request ): WP_RES
 	}
 
 	if ( $changed_pw ) {
+		if ( function_exists( 'kojaqom_jwt_bump_user_version' ) ) {
+			kojaqom_jwt_bump_user_version( $uid );
+		}
 		wp_set_auth_cookie( $uid, false );
 		if ( function_exists( 'kojaqom_log_system_event' ) ) {
 			kojaqom_log_system_event(

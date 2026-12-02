@@ -87,6 +87,103 @@ function kojaqom_generate_payment_cb_token(): string {
 }
 
 /**
+ * Verify that initiating a plan payment will not cause a duplicate active plan purchase,
+ * accidental downgrade (buying Featured while VIP is active), or concurrent double-checkout.
+ *
+ * @param int    $owner_id            Owner ID.
+ * @param int    $place_id            Target place ID.
+ * @param string $plan_type           Requested plan ('featured' or 'vip').
+ * @param bool   $allow_early_renewal Allow renewal within 7 days of expiry (never duplicates same-day paid plans).
+ * @return array{ok:bool, code?:string, error?:string}
+ */
+function kojaqom_check_duplicate_plan_purchase( int $owner_id, int $place_id, string $plan_type, bool $allow_early_renewal = false ): array {
+	$plan_type = sanitize_key( $plan_type );
+	if ( ! in_array( $plan_type, array( 'featured', 'vip' ), true ) ) {
+		return array( 'ok' => false, 'code' => 'invalid_plan', 'error' => 'پکیج انتخابی نامعتبر است.' );
+	}
+
+	$today_str = function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+	$promo_exp = trim( (string) get_post_meta( $place_id, '_kojaqom_promotion_expires_at', true ) );
+	$is_vip    = '1' === (string) get_post_meta( $place_id, '_kojaqom_is_promoted', true );
+	$is_feat   = '1' === (string) get_post_meta( $place_id, '_kojaqom_is_featured', true );
+
+	if ( '' !== $promo_exp && $promo_exp >= $today_str ) {
+		$exp_ts    = strtotime( $promo_exp . ' 23:59:59' );
+		$now_ts    = strtotime( $today_str . ' 00:00:00' );
+		$days_left = ( false !== $exp_ts && false !== $now_ts ) ? (int) floor( ( $exp_ts - $now_ts ) / DAY_IN_SECONDS ) : 0;
+		$exp_fa    = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $promo_exp, false, true ) : $promo_exp;
+
+		// Prevent accidental purchase of Featured while VIP is still active on this place.
+		if ( $is_vip && 'featured' === $plan_type ) {
+			return array(
+				'ok'    => false,
+				'code'  => 'active_higher_plan',
+				'error' => sprintf( 'پکیج VIP این کسب‌وکار هم‌اکنون تا تاریخ %s فعال است و نیازی به خرید پکیج برگزیده نیست.', $exp_fa ),
+			);
+		}
+
+		// Prevent accidental duplicate purchase of the exact same active plan when > 7 days remain.
+		$same_active = ( 'vip' === $plan_type && $is_vip ) || ( 'featured' === $plan_type && $is_feat && ! $is_vip );
+		if ( $same_active && $days_left > 7 && ! $allow_early_renewal ) {
+			return array(
+				'ok'    => false,
+				'code'  => 'plan_already_active',
+				'error' => sprintf( 'این پکیج هم‌اکنون تا تاریخ %s (بیش از %d روز باقی‌مانده) برای این کسب‌وکار فعال است. برای جلوگیری از پرداخت تکراری، تمدید از ۷ روز مانده به انقضا امکان‌پذیر است.', $exp_fa, $days_left ),
+			);
+		}
+	}
+
+	global $wpdb;
+	if ( isset( $wpdb ) && is_object( $wpdb ) && function_exists( 'kojaqom_get_tables' ) ) {
+		$t             = kojaqom_get_tables();
+		$now_ts        = time();
+		$recent_paid   = gmdate( 'Y-m-d H:i:s', $now_ts - 10 * MINUTE_IN_SECONDS );
+		$recent_pend   = gmdate( 'Y-m-d H:i:s', $now_ts - 90 );
+		$now_local_ts  = function_exists( 'current_time' ) ? (int) current_time( 'timestamp' ) : $now_ts;
+		if ( $now_local_ts > 0 ) {
+			$recent_paid = gmdate( 'Y-m-d H:i:s', $now_local_ts - 10 * MINUTE_IN_SECONDS );
+			$recent_pend = gmdate( 'Y-m-d H:i:s', $now_local_ts - 90 );
+		}
+
+		$dup_paid = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT id FROM {$t['payments']} WHERE owner_id = %d AND place_id = %d AND plan_type = %s AND status = 'paid' AND verified_at >= %s LIMIT 1",
+				$owner_id,
+				$place_id,
+				$plan_type,
+				$recent_paid
+			)
+		);
+		if ( ! empty( $dup_paid ) ) {
+			return array(
+				'ok'    => false,
+				'code'  => 'recent_paid_duplicate',
+				'error' => 'پرداخت مشابهی برای همین پکیج به‌تازگی با موفقیت ثبت شده است. برای جلوگیری از ثبت دوگانه، امکان ایجاد فاکتور تکراری وجود ندارد.',
+			);
+		}
+
+		$dup_pending = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT id FROM {$t['payments']} WHERE owner_id = %d AND place_id = %d AND plan_type = %s AND status = 'pending' AND created_at >= %s LIMIT 1",
+				$owner_id,
+				$place_id,
+				$plan_type,
+				$recent_pend
+			)
+		);
+		if ( ! empty( $dup_pending ) ) {
+			return array(
+				'ok'    => false,
+				'code'  => 'pending_checkout_exists',
+				'error' => 'درخواست پرداخت مشابهی در ۹۰ ثانیه گذشته ایجاد شده است. لطفاً صفحه درگاه قبلی را تکمیل کنید یا پس از دو دقیقه مجدداً تلاش کنید.',
+			);
+		}
+	}
+
+	return array( 'ok' => true );
+}
+
+/**
  * Initiate a plan payment via ZarinPal v4 or Zibal v1 and log a pending row in `kojaqom_payments`.
  *
  * @param int    $owner_id  KojaQom owner ID.
@@ -96,6 +193,21 @@ function kojaqom_generate_payment_cb_token(): string {
  * @return array{ok:bool, payment_url?:string, authority?:string, gateway?:string, error?:string}
  */
 function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $plan_type, string $gateway = '' ): array {
+	// 0. Prevent duplicate active plan purchase & concurrent double-submit race conditions.
+	$dup_check = kojaqom_check_duplicate_plan_purchase( $owner_id, $place_id, $plan_type );
+	if ( empty( $dup_check['ok'] ) ) {
+		return $dup_check;
+	}
+	$lock_key = 'kq_chk_lock_' . md5( $owner_id . '|' . $place_id . '|' . sanitize_key( $plan_type ) );
+	if ( get_transient( $lock_key ) ) {
+		return array(
+			'ok'    => false,
+			'code'  => 'checkout_in_progress',
+			'error' => 'درخواست پرداخت شما هم‌اکنون در حال پردازش است. لطفاً چند ثانیه صبر کنید.',
+		);
+	}
+	set_transient( $lock_key, 1, 15 );
+
 	$settings  = kojaqom_get_site_settings();
 	$available = kojaqom_get_available_payment_gateways();
 
@@ -110,6 +222,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 			$keys   = array_keys( $available );
 			$chosen = (string) $keys[0];
 		} else {
+			delete_transient( $lock_key );
 			return array(
 				'ok'    => false,
 				'error' => 'هیچ درگاه پرداخت فعالی (زرین‌پال یا زیبال) در تنظیمات کجاقم پیکربندی نشده است. لطفاً از طریق تیکت اقدام کنید.',
@@ -139,6 +252,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 		$sandbox  = ! empty( $settings['zibal_sandbox'] );
 		$merchant = $sandbox ? 'zibal' : kojaqom_get_zibal_merchant();
 		if ( '' === $merchant ) {
+			delete_transient( $lock_key );
 			return array( 'ok' => false, 'error' => 'کد مرچنت درگاه زیبال تنظیم نشده است.' );
 		}
 
@@ -173,6 +287,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 		);
 
 		if ( is_wp_error( $response ) ) {
+			delete_transient( $lock_key );
 			return array( 'ok' => false, 'error' => 'خطا در اتصال به درگاه پرداخت زیبال.' );
 		}
 
@@ -181,6 +296,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 		$track_id = isset( $body['trackId'] ) ? preg_replace( '/[^0-9]/', '', (string) $body['trackId'] ) : '';
 
 		if ( 100 !== $result || '' === $track_id ) {
+			delete_transient( $lock_key );
 			return array( 'ok' => false, 'error' => 'پاسخ نامعتبر از درگاه زیبال دریافت شد.' );
 		}
 
@@ -201,6 +317,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 		);
 
 		if ( ! $inserted ) {
+			delete_transient( $lock_key );
 			return array( 'ok' => false, 'error' => 'خطا در ثبت اولیه تراکنش در پایگاه داده. لطفاً مجدداً تلاش کنید.' );
 		}
 
@@ -215,6 +332,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 	// 2. ZarinPal Payment Gateway (API v4).
 	$merchant_id = kojaqom_get_zarinpal_merchant_id();
 	if ( '' === $merchant_id ) {
+		delete_transient( $lock_key );
 		return array( 'ok' => false, 'error' => 'کد مرچنت درگاه زرین‌پال تنظیم نشده است.' );
 	}
 
@@ -250,11 +368,13 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 	);
 
 	if ( is_wp_error( $response ) ) {
+		delete_transient( $lock_key );
 		return array( 'ok' => false, 'error' => 'خطا در اتصال به درگاه پرداخت زرین‌پال.' );
 	}
 
 	$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
 	if ( ! is_array( $body ) || empty( $body['data']['authority'] ) ) {
+		delete_transient( $lock_key );
 		return array( 'ok' => false, 'error' => 'پاسخ نامعتبر از درگاه زرین‌پال دریافت شد.' );
 	}
 
@@ -276,6 +396,7 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 	);
 
 	if ( ! $inserted ) {
+		delete_transient( $lock_key );
 		return array( 'ok' => false, 'error' => 'خطا در ثبت اولیه تراکنش در پایگاه داده. لطفاً مجدداً تلاش کنید.' );
 	}
 

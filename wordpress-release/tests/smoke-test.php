@@ -52,8 +52,9 @@ class WP_Role {
 	public function add_cap( string $cap ): void { $this->caps[ $cap ] = true; }
 }
 class WP_Error {
-	public function __construct( public string $code = '', public string $message = '' ) {}
+	public function __construct( public string $code = '', public string $message = '', public $data = null ) {}
 	public function get_error_code(): string { return $this->code; }
+	public function get_error_message(): string { return $this->message; }
 }
 class WP_REST_Server {
 	public const READABLE  = 'GET';
@@ -66,14 +67,20 @@ class WP_User {
 	public int $ID              = 1;
 	public array $roles         = array( 'administrator' );
 	public string $user_login   = 'admin';
+	public string $user_nicename = 'admin';
 	public string $user_pass    = 'hash:AdminPass123';
 	public string $display_name = 'Admin';
 	public string $user_email   = 'admin@kojaqom.ir';
 }
 class WP_REST_Request implements ArrayAccess {
 	private array $params;
-	public function __construct( array $params = array() ) { $this->params = $params; }
+	private array $headers;
+	public function __construct( array $params = array(), array $headers = array() ) {
+		$this->params  = $params;
+		$this->headers = array_change_key_case( $headers, CASE_LOWER );
+	}
 	public function get_param( string $k ) { return $this->params[ $k ] ?? null; }
+	public function get_header( string $k ): string { return (string) ( $this->headers[ strtolower( $k ) ] ?? '' ); }
 	public function offsetExists( $offset ): bool { return isset( $this->params[ $offset ] ); }
 	#[\ReturnTypeWillChange]
 	public function offsetGet( $offset ) { return $this->params[ $offset ] ?? null; }
@@ -261,6 +268,15 @@ function get_users( array $args = array() ): array {
 	return $out;
 }
 function wp_validate_redirect( string $location, string $fallback = '' ): string { return '' !== $location ? $location : $fallback; }
+function wp_authenticate( string $username, string $password ) {
+	foreach ( $GLOBALS['__wp']['users'] as $u ) {
+		if ( ( strtolower( $u->user_login ) === strtolower( $username ) || strtolower( $u->user_email ) === strtolower( $username ) )
+			&& wp_check_password( $password, $u->user_pass, $u->ID ) ) {
+			return $u;
+		}
+	}
+	return new WP_Error( 'invalid_credentials', 'Invalid username or password' );
+}
 function admin_url( string $p = '' ): string { return 'https://kojaqom.ir/wp-admin/' . ltrim( $p, '/' ); }
 function wp_mail( $to, string $subject, string $message, $headers = '' ): bool { return true; }
 function get_permalink( $post = 0 ): string { return 'https://kojaqom.ir/?p=' . ( is_object( $post ) ? (int) $post->ID : (int) $post ); }
@@ -693,6 +709,63 @@ $cms_clean_ok   = ! isset( $hdr_defs['btn_submit'], $hdr_defs['show_submit_btn']
 	&& isset( $hdr_defs['show_collections_nav'], $hdr_defs['nav_collections'] )
 	&& ( $offer_upd_resp instanceof WP_REST_Response && in_array( $offer_upd_resp->status, array( 401, 403 ), true ) );
 
+// 6) Native JWT Authentication for WP REST API (HS256, alg-none rejection, Bearer determine_current_user, rotating refresh, revocation & secret rotation).
+$jwt_bad_cred  = kojaqom_rest_jwt_issue_token( new WP_REST_Request( array( 'username' => 'ali@qomtest.ir', 'password' => 'WrongPass!' ) ) );
+$jwt_issue_ok  = kojaqom_rest_jwt_issue_token( new WP_REST_Request( array( 'username' => 'ali@qomtest.ir', 'password' => 'NewStrongPass#99' ) ) );
+$jwt_access    = (string) ( $jwt_issue_ok->data['token'] ?? '' );
+$jwt_refresh   = (string) ( $jwt_issue_ok->data['refresh_token'] ?? '' );
+$jwt_val_ok    = kojaqom_rest_jwt_validate_token( new WP_REST_Request( array(), array( 'Authorization' => 'Bearer ' . $jwt_access ) ) );
+$jwt_alg_none  = kojaqom_jwt_b64url_encode( '{"typ":"JWT","alg":"none"}' ) . '.' . kojaqom_jwt_b64url_encode( '{"iss":"https://kojaqom.ir","sub":1,"exp":4102444800,"token_type":"access","ver":1,"jti":"x"}' ) . '.';
+$jwt_none_rej  = is_wp_error( kojaqom_jwt_decode( $jwt_alg_none, 'access' ) );
+$jwt_type_rej  = is_wp_error( kojaqom_jwt_decode( $jwt_refresh, 'access' ) );
+
+$_SERVER['REQUEST_URI']        = '/wp-json/kojaqom/v1/jwt/me';
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . $jwt_access;
+$jwt_resolved_uid              = (int) apply_filters( 'determine_current_user', 0 );
+unset( $_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REQUEST_URI'] );
+
+$jwt_ref_1     = kojaqom_rest_jwt_refresh_token( new WP_REST_Request( array( 'refresh_token' => $jwt_refresh ) ) );
+$jwt_ref_replay = kojaqom_rest_jwt_refresh_token( new WP_REST_Request( array( 'refresh_token' => $jwt_refresh ) ) );
+$jwt_access_2  = (string) ( $jwt_ref_1->data['token'] ?? '' );
+kojaqom_jwt_bump_user_version( $new_uid );
+$jwt_ver_rev   = is_wp_error( kojaqom_jwt_decode( $jwt_access_2, 'access' ) );
+
+$jwt_issue_3   = kojaqom_rest_jwt_issue_token( new WP_REST_Request( array( 'username' => 'ali@qomtest.ir', 'password' => 'NewStrongPass#99' ) ) );
+$jwt_access_3  = (string) ( $jwt_issue_3->data['token'] ?? '' );
+kojaqom_jwt_rotate_secret( false );
+$jwt_rot_rev   = is_wp_error( kojaqom_jwt_decode( $jwt_access_3, 'access' ) );
+
+$jwt_auth_ok = ( 401 === $jwt_bad_cred->status )
+	&& ( 200 === $jwt_issue_ok->status && '' !== $jwt_access && '' !== $jwt_refresh )
+	&& ( 200 === $jwt_val_ok->status && 'jwt_auth_valid_token' === ( $jwt_val_ok->data['code'] ?? '' ) )
+	&& $jwt_none_rej
+	&& $jwt_type_rej
+	&& ( $new_uid === $jwt_resolved_uid )
+	&& ( 200 === $jwt_ref_1->status && '' !== $jwt_access_2 )
+	&& ( 401 === $jwt_ref_replay->status )
+	&& $jwt_ver_rev
+	&& $jwt_rot_rev;
+
+// 7) Duplicate Active Plan Prevention, Checkout Mutex & Rate Limiter Enforcement.
+update_post_meta( 504, '_kojaqom_is_featured', '1' );
+update_post_meta( 504, '_kojaqom_is_promoted', '1' );
+update_post_meta( 504, '_kojaqom_promotion_expires_at', '2099-12-31' );
+$dup_downgrade = kojaqom_check_duplicate_plan_purchase( 10, 504, 'featured' );
+$dup_same_vip  = kojaqom_check_duplicate_plan_purchase( 10, 504, 'vip' );
+update_post_meta( 504, '_kojaqom_promotion_expires_at', '2026-06-04' );
+$renew_near    = kojaqom_check_duplicate_plan_purchase( 10, 504, 'vip' );
+set_transient( 'kq_chk_lock_' . md5( '10|504|vip' ), 1, 15 );
+$mutex_block   = kojaqom_initiate_plan_payment( 10, 504, 'vip', 'zarinpal' );
+delete_transient( 'kq_chk_lock_' . md5( '10|504|vip' ) );
+$rl_1          = kojaqom_check_rate_limit( 'smoke_rl_probe', 2, 60 );
+$rl_2          = kojaqom_check_rate_limit( 'smoke_rl_probe', 2, 60 );
+$rl_3          = kojaqom_check_rate_limit( 'smoke_rl_probe', 2, 60 );
+$dup_and_rl_ok = empty( $dup_downgrade['ok'] ) && ( 'active_higher_plan' === ( $dup_downgrade['code'] ?? '' ) )
+	&& empty( $dup_same_vip['ok'] ) && ( 'plan_already_active' === ( $dup_same_vip['code'] ?? '' ) )
+	&& ! empty( $renew_near['ok'] )
+	&& empty( $mutex_block['ok'] ) && ( 'checkout_in_progress' === ( $mutex_block['code'] ?? '' ) )
+	&& $rl_1 && $rl_2 && ! $rl_3;
+
 // Assertions.
 $checks = array(
 	'CPTs (4)'              => array( count( $GLOBALS['__wp']['cpts'] ), 4 ),
@@ -700,7 +773,7 @@ $checks = array(
 	'Roles (5)'             => array( count( $GLOBALS['__wp']['roles'] ), 5 ),
 	'Shortcodes (14)'       => array( count( $GLOBALS['__wp']['shortcodes'] ), 14 ),
 	'Auto-Pages (14)'       => array( count( $GLOBALS['__wp']['pages'] ), 14 ),
-	'REST Routes (34)'      => array( count( $GLOBALS['__wp']['rest'] ), 34 ),
+	'REST Routes (41)'      => array( count( $GLOBALS['__wp']['rest'] ), 41 ),
 	'Admin Menus (10)'      => array( count( $GLOBALS['__wp']['menus'] ), 10 ),
 	'SQL Tables (13)'       => array( substr_count( $GLOBALS['__wp']['db_sql'], 'CREATE TABLE' ), 13 ),
 	'Pages CMS Tabs (14)'   => array( count( kojaqom_get_pages_editor_schema() ), 14 ),
@@ -719,6 +792,8 @@ $checks = array(
 	'WP Login Rate Limit'   => array( $login_rl_ok ? 1 : 0, 1 ),
 	'Auth Register/Profile' => array( $auth_acct_ok ? 1 : 0, 1 ),
 	'CMS Clean & Offer API' => array( $cms_clean_ok ? 1 : 0, 1 ),
+	'JWT WP REST Auth'      => array( $jwt_auth_ok ? 1 : 0, 1 ),
+	'No-Dup Plan & RateLim' => array( $dup_and_rl_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
 	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),

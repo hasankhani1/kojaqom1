@@ -109,7 +109,7 @@ function renderHtml() {
       <article class="card">
         <div>
           <h2>افزونه هسته، پرتال و CRM کجاقم</h2>
-          <p class="muted">۱۳ جدول SQL، ۵ نقش، ۳۴ مسیر REST، ۱۴ شورت‌کد، ۴ نوع محتوا، درگاه زرین‌پال/زیبال (HMAC)، پیامک OTP، تخفیف‌های زمان‌دار، گزارش تخلف و کنترل وضعیت نمایشی.</p>
+          <p class="muted">۱۳ جدول SQL، ۵ نقش، ۴۱ مسیر REST (شامل JWT Authentication)، ۱۴ شورت‌کد، ۴ نوع محتوا، درگاه زرین‌پال/زیبال (HMAC + ضدتکرار پلن)، پیامک OTP، تخفیف‌های زمان‌دار و کنترل وضعیت نمایشی.</p>
         </div>
         <div class="meta">حجم فایل: <span dir="ltr">${pluginSize}</span></div>
         ${actionHtml(hasPlugin, `/releases/${pluginFile}`, 'دانلود افزونه (kojaqom-core)', false)}

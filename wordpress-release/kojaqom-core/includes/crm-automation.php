@@ -191,7 +191,10 @@ function kojaqom_run_daily_crm_maintenance(): void {
 				    OR a.option_name LIKE '_transient_timeout_kq_offcp_%%'
 				    OR a.option_name LIKE '_transient_timeout_kq_lfail_%%'
 				    OR a.option_name LIKE '_transient_timeout_kq_otp_%%'
-				    OR a.option_name LIKE '_transient_timeout_kq_mobv_%%')
+				    OR a.option_name LIKE '_transient_timeout_kq_mobv_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_jwt_rev_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_chk_lock_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_idem_%%')
 				   AND CAST(a.option_value AS UNSIGNED) < %d",
 				$now_ts
 			)

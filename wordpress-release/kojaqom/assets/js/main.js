@@ -10,13 +10,17 @@
   const cfg = window.kojaqomData || { restUrl: '/wp-json/kojaqom/v1/', nonce: '' };
   const BM_STORAGE_KEY = 'kojaqom_bookmarks_v1';
 
-  async function apiPost(endpoint, payload) {
-    const res = await fetch(cfg.restUrl + endpoint.replace(/^\//, ''), {
-      method: 'POST',
-      headers: {
+  async function apiPost(endpoint, payload, extraHeaders) {
+    const headers = Object.assign(
+      {
         'Content-Type': 'application/json',
         'X-WP-Nonce': cfg.nonce || '',
       },
+      extraHeaders || {}
+    );
+    const res = await fetch(cfg.restUrl + endpoint.replace(/^\//, ''), {
+      method: 'POST',
+      headers: headers,
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(function () {
@@ -594,22 +598,35 @@
       syncCheckoutLabels();
     }
 
-    checkoutBox.querySelectorAll('[data-kq-checkout-plan]').forEach(function (btn) {
+    const checkoutBtns = checkoutBox.querySelectorAll('[data-kq-checkout-plan]');
+    let checkoutBusy = false;
+    checkoutBtns.forEach(function (btn) {
       btn.addEventListener('click', async function () {
+        if (checkoutBusy) return;
+        checkoutBusy = true;
+        checkoutBtns.forEach(function (b) { b.disabled = true; });
         const planType = btn.getAttribute('data-kq-checkout-plan');
         const placeId = placeSel ? Number(placeSel.value) : 0;
         const gateway = gwSel ? String(gwSel.value || '') : '';
+        const idemKey = 'chk-' + placeId + '-' + planType + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
         if (statusEl) statusEl.textContent = 'در حال اتصال به درگاه پرداخت...';
         try {
-          const res = await apiPost('portal/checkout', { place_id: placeId, plan_type: planType, gateway: gateway });
+          const res = await apiPost(
+            'portal/checkout',
+            { place_id: placeId, plan_type: planType, gateway: gateway },
+            { 'Idempotency-Key': idemKey }
+          );
           if (res && res.payment_url) {
             window.location.href = res.payment_url;
+            return;
           } else if (statusEl) {
             statusEl.textContent = (res && res.error) || 'پاسخ نامعتبر از درگاه پرداخت.';
           }
         } catch (err) {
           if (statusEl) statusEl.textContent = err.message || 'خطا در شروع فرآیند پرداخت.';
         }
+        checkoutBusy = false;
+        checkoutBtns.forEach(function (b) { b.disabled = false; });
       });
     });
   }
