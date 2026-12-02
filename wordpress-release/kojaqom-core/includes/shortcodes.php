@@ -114,6 +114,65 @@ function kojaqom_render_sms_otp_box( string $context = 'portal', string $redirec
 }
 
 /**
+ * Helper: Render tabbed Citizen Login + Native Registration UI (independent of WP `users_can_register`).
+ */
+function kojaqom_render_citizen_auth_tabs( string $redirect_url, string $login_btn_label = 'ورود به حساب کاربری' ): void {
+	$default_tab = ( isset( $_GET['mode'] ) && 'register' === sanitize_key( wp_unslash( $_GET['mode'] ) ) ) ? 'register' : 'login';
+	?>
+	<div class="kq-auth-tabs" data-kq-auth-tabs>
+		<div class="kq-dir-switch" role="tablist" aria-label="ورود یا ثبت‌نام کاربر عادی" style="margin-bottom:1rem;">
+			<button type="button" role="tab" class="kq-dir-tab <?php echo 'login' === $default_tab ? 'is-active' : ''; ?>" data-kq-auth-tab="login" aria-selected="<?php echo 'login' === $default_tab ? 'true' : 'false'; ?>">ورود به حساب کاربری</button>
+			<button type="button" role="tab" class="kq-dir-tab <?php echo 'register' === $default_tab ? 'is-active' : ''; ?>" data-kq-auth-tab="register" aria-selected="<?php echo 'register' === $default_tab ? 'true' : 'false'; ?>">ثبت‌نام سریع کاربر عادی</button>
+		</div>
+
+		<div data-kq-auth-panel="login" <?php echo 'login' === $default_tab ? '' : 'hidden'; ?>>
+			<?php
+			wp_login_form(
+				array(
+					'redirect'       => $redirect_url,
+					'label_username' => 'نام کاربری یا ایمیل',
+					'label_password' => 'رمز عبور',
+					'label_remember' => 'مرا به خاطر بسپار',
+					'label_log_in'   => $login_btn_label,
+				)
+			);
+			kojaqom_render_sms_otp_box( 'account', $redirect_url );
+			?>
+		</div>
+
+		<div data-kq-auth-panel="register" <?php echo 'register' === $default_tab ? '' : 'hidden'; ?>>
+			<p class="kq-muted" style="margin:0 0 0.85rem;font-size:0.88rem;">در کمتر از ۳۰ ثانیه حساب کاربری بسازید تا بتوانید تیکت پشتیبانی و گزارش تخلف ثبت کنید یا دیدگاه‌های خود را مدیریت نمایید.</p>
+			<form class="kq-form-grid" data-kq-register-form>
+				<input type="text" name="_kq_hp" class="kq-hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
+				<input type="hidden" name="redirect_to" value="<?php echo esc_attr( esc_url_raw( $redirect_url ) ); ?>" />
+				<div class="kq-field kq-field-full">
+					<label>نام و نام خانوادگی *</label>
+					<input type="text" name="name" class="kq-input" required minlength="2" placeholder="مثلاً: علی محمدی" />
+				</div>
+				<div class="kq-field kq-field-full">
+					<label>نشانی ایمیل *</label>
+					<input type="email" name="email" dir="ltr" class="kq-input" required placeholder="name@example.com" />
+				</div>
+				<div class="kq-field">
+					<label>رمز عبور (حداقل ۸ کاراکتر) *</label>
+					<input type="password" name="password" dir="ltr" class="kq-input" required minlength="8" autocomplete="new-password" placeholder="حداقل ۸ کاراکتر" />
+				</div>
+				<div class="kq-field">
+					<label>شماره موبایل (اختیاری)</label>
+					<input type="tel" name="mobile" dir="ltr" class="kq-input" placeholder="09123456789" />
+				</div>
+				<div class="kq-field-full"><?php kojaqom_render_turnstile_widget(); ?></div>
+				<div class="kq-field-full">
+					<button type="submit" class="kq-btn kq-btn-primary" style="width:100%;">ساخت حساب کاربری و ورود</button>
+					<div class="kq-form-status" data-kq-form-status style="margin-top:0.5rem;"></div>
+				</div>
+			</form>
+		</div>
+	</div>
+	<?php
+}
+
+/**
  * [kojaqom_online_businesses] - Dedicated showcase directory for Qom Online Businesses (separate from physical places).
  */
 function kojaqom_shortcode_online_businesses(): string {
@@ -125,12 +184,14 @@ function kojaqom_shortcode_online_businesses(): string {
 	$submit_url  = add_query_arg( 'type', 'online_business', kojaqom_get_page_url( 'submit_place', 'submit-place' ) );
 	$ads_url     = add_query_arg( 'tab', 'online', kojaqom_get_page_url( 'advertising', 'advertising' ) );
 
-	$q_val     = isset( $_GET['ob_q'] ) ? sanitize_text_field( wp_unslash( $_GET['ob_q'] ) ) : '';
-	$cat_val   = isset( $_GET['ob_cat'] ) ? sanitize_title( wp_unslash( $_GET['ob_cat'] ) ) : '';
-	$scope_val = isset( $_GET['ob_scope'] ) ? sanitize_key( wp_unslash( $_GET['ob_scope'] ) ) : '';
-	$vip_val   = ! empty( $_GET['ob_vip'] );
-	$sort_val  = isset( $_GET['ob_sort'] ) ? sanitize_key( wp_unslash( $_GET['ob_sort'] ) ) : 'featured';
-	$paged     = max( 1, absint( $_GET['ob_page'] ?? 1 ) );
+	$q_val        = isset( $_GET['ob_q'] ) ? sanitize_text_field( wp_unslash( $_GET['ob_q'] ) ) : '';
+	$cat_val      = isset( $_GET['ob_cat'] ) ? sanitize_title( wp_unslash( $_GET['ob_cat'] ) ) : '';
+	$scope_val    = isset( $_GET['ob_scope'] ) ? sanitize_key( wp_unslash( $_GET['ob_scope'] ) ) : '';
+	$vip_val      = ! empty( $_GET['ob_vip'] );
+	$offer_val    = ! empty( $_GET['ob_offer'] );
+	$verified_val = ! empty( $_GET['ob_verified'] );
+	$sort_val     = isset( $_GET['ob_sort'] ) ? sanitize_key( wp_unslash( $_GET['ob_sort'] ) ) : 'featured';
+	$paged        = max( 1, absint( $_GET['ob_page'] ?? 1 ) );
 
 	$meta_query = array(
 		'relation' => 'AND',
@@ -159,11 +220,47 @@ function kojaqom_shortcode_online_businesses(): string {
 		'paged'          => $paged,
 		'meta_query'     => $meta_query,
 	);
-	if ( function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
-		$blk_ids = kojaqom_get_hidden_or_blocked_place_ids();
+	$blk_ids      = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
+	$restrict_ids = null;
+
+	if ( $offer_val && function_exists( 'kojaqom_get_tables' ) ) {
+		global $wpdb;
+		$t         = kojaqom_get_tables();
+		$offer_ids = array_map(
+			'intval',
+			(array) $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT DISTINCT place_id FROM {$t['offers']} WHERE status = 'active' AND expires_at >= %s",
+					current_time( 'mysql' )
+				)
+			)
+		);
+		$restrict_ids = $offer_ids;
+	}
+	if ( $verified_val && function_exists( 'kojaqom_get_tables' ) ) {
+		global $wpdb;
+		$t           = kojaqom_get_tables();
+		$ver_ids     = array_map(
+			'intval',
+			(array) $wpdb->get_col(
+				"SELECT DISTINCT p.ID FROM {$wpdb->posts} p
+				 LEFT JOIN {$wpdb->postmeta} pm_b ON pm_b.post_id = p.ID AND pm_b.meta_key = '_kojaqom_blue_tick'
+				 LEFT JOIN {$wpdb->postmeta} pm_o ON pm_o.post_id = p.ID AND pm_o.meta_key = '_kojaqom_owner_id'
+				 LEFT JOIN {$t['owners']} o ON o.id = CAST(pm_o.meta_value AS UNSIGNED)
+				 WHERE p.post_type = 'kojaqom_place' AND p.post_status = 'publish'
+				   AND (pm_b.meta_value = '1' OR (o.verified = 1 AND o.is_blocked = 0))"
+			)
+		);
+		$restrict_ids = null === $restrict_ids ? $ver_ids : array_values( array_intersect( $restrict_ids, $ver_ids ) );
+	}
+
+	if ( null !== $restrict_ids ) {
 		if ( ! empty( $blk_ids ) ) {
-			$args['post__not_in'] = $blk_ids;
+			$restrict_ids = array_values( array_diff( $restrict_ids, $blk_ids ) );
 		}
+		$args['post__in'] = empty( $restrict_ids ) ? array( 0 ) : $restrict_ids;
+	} elseif ( ! empty( $blk_ids ) ) {
+		$args['post__not_in'] = $blk_ids;
 	}
 	if ( '' !== $q_val ) {
 		$args['s'] = $q_val;
@@ -212,7 +309,7 @@ function kojaqom_shortcode_online_businesses(): string {
 	}
 
 	$query       = new WP_Query( $args );
-	$has_filters = ( '' !== $q_val || '' !== $cat_val || '' !== $scope_val || $vip_val || 'featured' !== $sort_val );
+	$has_filters = ( '' !== $q_val || '' !== $cat_val || '' !== $scope_val || $vip_val || $offer_val || $verified_val || 'featured' !== $sort_val );
 
 	ob_start();
 	?>
@@ -255,7 +352,15 @@ function kojaqom_shortcode_online_businesses(): string {
 		</select>
 		<label class="kq-check-inline">
 			<input type="checkbox" name="ob_vip" value="1" <?php checked( $vip_val ); ?> />
-			<span>فقط ویژه آنلاین (VIP)</span>
+			<span>ویژه آنلاین (VIP)</span>
+		</label>
+		<label class="kq-check-inline">
+			<input type="checkbox" name="ob_offer" value="1" <?php checked( $offer_val ); ?> />
+			<span>دارای تخفیف فعال</span>
+		</label>
+		<label class="kq-check-inline">
+			<input type="checkbox" name="ob_verified" value="1" <?php checked( $verified_val ); ?> />
+			<span>تاییدشده (تیک آبی)</span>
 		</label>
 		<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( (string) $ex['filter_btn'] ); ?></button>
 		<?php if ( $has_filters ) : ?>
@@ -279,12 +384,14 @@ function kojaqom_shortcode_online_businesses(): string {
 				for ( $i = 1; $i <= (int) $query->max_num_pages; $i++ ) {
 					$pargs = array_filter(
 						array(
-							'ob_q'     => $q_val,
-							'ob_cat'   => $cat_val,
-							'ob_scope' => $scope_val,
-							'ob_sort'  => 'featured' !== $sort_val ? $sort_val : '',
-							'ob_vip'   => $vip_val ? '1' : '',
-							'ob_page'  => $i,
+							'ob_q'        => $q_val,
+							'ob_cat'      => $cat_val,
+							'ob_scope'    => $scope_val,
+							'ob_sort'     => 'featured' !== $sort_val ? $sort_val : '',
+							'ob_vip'      => $vip_val ? '1' : '',
+							'ob_offer'    => $offer_val ? '1' : '',
+							'ob_verified' => $verified_val ? '1' : '',
+							'ob_page'     => $i,
 						),
 						static function ( $v ) {
 							return '' !== $v;
@@ -1234,8 +1341,21 @@ function kojaqom_shortcode_business_portal(): string {
 									<?php
 									$pl_gallery_raw = (string) get_post_meta( $pl->ID, '_kojaqom_gallery_ids', true );
 									$pl_gallery_ids = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $pl_gallery_raw ) ) ) ) );
+									$pl_thumb_url   = get_the_post_thumbnail_url( $pl->ID, 'thumbnail' );
 									?>
 									<div style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px dashed var(--kq-border);">
+										<?php if ( $pl_thumb_url ) : ?>
+											<div data-kq-featured-wrap="<?php echo esc_attr( (string) $pl->ID ); ?>" style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;padding:0.55rem 0.7rem;border:1px solid var(--kq-border);border-radius:10px;background:#f8fafc;">
+												<div style="display:flex;align-items:center;gap:0.65rem;">
+													<img src="<?php echo esc_url( $pl_thumb_url ); ?>" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:8px;" loading="lazy" />
+													<div>
+														<strong style="display:block;font-size:0.86rem;"><?php echo esc_html( $pl_is_online ? 'لوگو / تصویر شاخص فعلی' : 'تصویر شاخص فعلی مکان' ); ?></strong>
+														<small class="kq-muted">برای تغییر، تصویر جدیدی بارگذاری کنید یا تصویر فعلی را حذف نمایید.</small>
+													</div>
+												</div>
+												<button type="button" class="kq-btn kq-btn-outline" style="padding:0.3rem 0.65rem;font-size:0.8rem;color:#b91c1c;border-color:#fecaca;" data-kq-delete-featured-media="<?php echo esc_attr( (string) $pl->ID ); ?>">حذف تصویر شاخص</button>
+											</div>
+										<?php endif; ?>
 										<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.5rem;">
 											<strong style="font-size:0.9rem;"><?php echo esc_html( $pl_is_online ? 'گالری تصاویر محصولات و نمونه کارها' : 'گالری تصاویر مکان' ); ?></strong>
 											<span class="kq-muted" style="font-size:0.82rem;"><?php echo esc_html( $fa_num( count( $pl_gallery_ids ) ) . ' از ' . $fa_num( $pl_max_gallery ) . ' تصویر' ); ?></span>
@@ -1507,26 +1627,58 @@ function kojaqom_shortcode_business_portal(): string {
 
 				<?php if ( ! empty( $owner_offers ) ) : ?>
 					<div class="kq-ticket-list" style="margin-top:1rem;">
-						<?php foreach ( $owner_offers as $off ) :
-							$off_exp_fa = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $off->expires_at ) : substr( (string) $off->expires_at, 0, 10 );
+						<?php
+						$now_off_ts = current_time( 'timestamp' );
+						foreach ( $owner_offers as $off ) :
+							$off_exp_fa   = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $off->expires_at ) : substr( (string) $off->expires_at, 0, 10 );
+							$off_exp_date = substr( (string) $off->expires_at, 0, 10 );
+							$off_exp_ts   = strtotime( (string) $off->expires_at );
+							$off_soon     = ( 'active' === (string) $off->status && $off_exp_ts && $off_exp_ts >= $now_off_ts && ( $off_exp_ts - $now_off_ts ) <= 2 * DAY_IN_SECONDS );
+							$off_clicks   = isset( $off->usage_clicks ) ? (int) $off->usage_clicks : 0;
 							?>
-							<div class="kq-review-card" data-kq-offer-item="<?php echo esc_attr( (string) $off->id ); ?>" style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-								<div>
-									<div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-bottom:0.35rem;">
-										<span class="kq-badge kq-badge-rose"><?php echo esc_html( (string) $off->discount_label ); ?></span>
-										<span class="kq-badge"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $off->offer_scope ) ); ?></span>
-										<span class="kq-badge <?php echo 'active' === (string) $off->status ? 'kq-badge-teal' : ''; ?>"><?php echo esc_html( kojaqom_label( 'offer_status', (string) $off->status ) ); ?></span>
-										<?php if ( '' !== (string) $off->coupon_code ) : ?>
-											<code class="kq-coupon-code" dir="ltr"><?php echo esc_html( (string) $off->coupon_code ); ?></code>
-										<?php endif; ?>
+							<details class="kq-ticket-thread" data-kq-offer-item="<?php echo esc_attr( (string) $off->id ); ?>">
+								<summary style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+									<div>
+										<div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-bottom:0.35rem;">
+											<span class="kq-badge kq-badge-rose"><?php echo esc_html( (string) $off->discount_label ); ?></span>
+											<span class="kq-badge"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $off->offer_scope ) ); ?></span>
+											<span class="kq-badge <?php echo 'active' === (string) $off->status ? 'kq-badge-teal' : ''; ?>"><?php echo esc_html( kojaqom_label( 'offer_status', (string) $off->status ) ); ?></span>
+											<?php if ( $off_soon ) : ?>
+												<span class="kq-badge kq-badge-amber">⏳ رو به اتمام</span>
+											<?php endif; ?>
+											<?php if ( '' !== (string) $off->coupon_code ) : ?>
+												<code class="kq-coupon-code" dir="ltr"><?php echo esc_html( (string) $off->coupon_code ); ?></code>
+											<?php endif; ?>
+										</div>
+										<strong><?php echo esc_html( (string) $off->title ); ?></strong>
+										<div class="kq-muted" style="font-size:0.84rem;margin-top:0.2rem;">
+											<?php echo esc_html( get_the_title( (int) $off->place_id ) ); ?> • انقضا: <?php echo esc_html( $off_exp_fa ); ?> • کپی/استفاده: <?php echo esc_html( $fa_num( $off_clicks ) ); ?> بار
+										</div>
 									</div>
-									<strong><?php echo esc_html( (string) $off->title ); ?></strong>
-									<div class="kq-muted" style="font-size:0.84rem;margin-top:0.2rem;">
-										<?php echo esc_html( get_the_title( (int) $off->place_id ) ); ?> • انقضا: <?php echo esc_html( $off_exp_fa ); ?> • کپی/استفاده: <?php echo esc_html( $fa_num( (int) $off->clicks_count ) ); ?> بار
-									</div>
+									<span class="kq-btn kq-btn-outline" style="padding:0.28rem 0.65rem;font-size:0.8rem;">ویرایش / حذف</span>
+								</summary>
+								<div class="kq-ticket-body">
+									<form class="kq-form-grid" data-kq-edit-offer-form="<?php echo esc_attr( (string) $off->id ); ?>">
+										<input type="text" name="title" class="kq-input" required value="<?php echo esc_attr( (string) $off->title ); ?>" placeholder="عنوان تخفیف" />
+										<input type="text" name="discount_label" class="kq-input" required value="<?php echo esc_attr( (string) $off->discount_label ); ?>" placeholder="برچسب تخفیف" />
+										<input type="text" name="coupon_code" dir="ltr" class="kq-input" value="<?php echo esc_attr( (string) $off->coupon_code ); ?>" placeholder="کد تخفیف (اختیاری)" />
+										<select name="offer_scope" class="kq-select">
+											<?php if ( ! $is_online_only ) : ?>
+												<option value="in_person" <?php selected( (string) $off->offer_scope, 'in_person' ); ?>>قابل استفاده حضوری</option>
+											<?php endif; ?>
+											<option value="online" <?php selected( (string) $off->offer_scope, 'online' ); ?>>قابل استفاده آنلاین / غیرحضوری</option>
+											<option value="both" <?php selected( (string) $off->offer_scope, 'both' ); ?>>حضوری و آنلاین</option>
+										</select>
+										<input type="date" name="expires_at" class="kq-input" required min="<?php echo esc_attr( current_time( 'Y-m-d' ) ); ?>" value="<?php echo esc_attr( $off_exp_date ); ?>" aria-label="تاریخ انقضا" />
+										<textarea name="description" rows="2" class="kq-input kq-field-full" placeholder="شرایط استفاده (اختیاری)"><?php echo esc_textarea( (string) $off->description ); ?></textarea>
+										<div class="kq-field-full" style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+											<button type="submit" class="kq-btn kq-btn-primary">ذخیره تغییرات تخفیف</button>
+											<button type="button" class="kq-btn kq-btn-outline" data-kq-delete-offer="<?php echo esc_attr( (string) $off->id ); ?>" style="color:#b91c1c;border-color:#fecaca;">حذف تخفیف</button>
+											<span class="kq-form-status" data-kq-form-status></span>
+										</div>
+									</form>
 								</div>
-								<button type="button" class="kq-btn kq-btn-outline" data-kq-delete-offer="<?php echo esc_attr( (string) $off->id ); ?>" style="color:#b91c1c;border-color:#fecaca;">حذف تخفیف</button>
-							</div>
+							</details>
 						<?php endforeach; ?>
 					</div>
 				<?php endif; ?>
@@ -1769,6 +1921,7 @@ function kojaqom_shortcode_offers(): string {
 					$off_pid   = (int) $off->place_id;
 					$exp_ts    = strtotime( (string) $off->expires_at );
 					$rem_days  = $exp_ts ? max( 0, (int) ceil( ( $exp_ts - $now_ts ) / DAY_IN_SECONDS ) ) : 0;
+					$is_soon   = $exp_ts && ( $exp_ts - $now_ts ) <= 2 * DAY_IN_SECONDS;
 					$exp_fa    = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $off->expires_at ) : substr( (string) $off->expires_at, 0, 10 );
 					$rem_label = $rem_days <= 1 ? 'روز پایانی' : ( ( function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) $rem_days ) : (string) $rem_days ) . ' روز مانده' );
 					?>
@@ -1776,7 +1929,11 @@ function kojaqom_shortcode_offers(): string {
 						<div class="kq-offer-head">
 							<span class="kq-badge kq-badge-rose">🏷 <?php echo esc_html( (string) $off->discount_label ); ?></span>
 							<span class="kq-badge <?php echo 'online' === (string) $off->offer_scope ? 'kq-badge-indigo' : 'kq-badge-teal'; ?>"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $off->offer_scope ) ); ?></span>
-							<span class="kq-badge"><?php echo esc_html( $rem_label ); ?></span>
+							<?php if ( $is_soon ) : ?>
+								<span class="kq-badge kq-badge-amber">⏳ رو به اتمام</span>
+							<?php else : ?>
+								<span class="kq-badge"><?php echo esc_html( $rem_label ); ?></span>
+							<?php endif; ?>
 						</div>
 						<h3 style="margin:0.65rem 0 0.3rem;font-size:1.05rem;"><?php echo esc_html( (string) $off->title ); ?></h3>
 						<div class="kq-offer-place">
@@ -2146,29 +2303,15 @@ function kojaqom_shortcode_user_account(): string {
 	$pf = kojaqom_get_pages_content()['portal_forms'];
 
 	if ( ! is_user_logged_in() ) {
+		$acct_url = kojaqom_get_page_url( 'account', 'my-account' );
 		ob_start();
 		?>
 		<div class="kq-card kq-portal-login">
 			<h1 style="margin-top:0;font-size:1.5rem;"><?php echo esc_html( (string) $pf['account_login_title'] ); ?></h1>
 			<p class="kq-muted"><?php echo esc_html( (string) $pf['account_login_subtitle'] ); ?></p>
-			<?php
-			wp_login_form(
-				array(
-					'redirect'       => kojaqom_get_page_url( 'account', 'my-account' ),
-					'label_username' => 'نام کاربری یا ایمیل',
-					'label_password' => 'رمز عبور',
-					'label_remember' => 'مرا به خاطر بسپار',
-					'label_log_in'   => 'ورود به حساب کاربری',
-				)
-			);
-			kojaqom_render_sms_otp_box( 'account' );
-			?>
+			<?php kojaqom_render_citizen_auth_tabs( $acct_url, 'ورود به حساب کاربری' ); ?>
 			<div class="kq-login-links">
-				<a href="<?php echo esc_url( wp_lostpassword_url( kojaqom_get_page_url( 'account', 'my-account' ) ) ); ?>">فراموشی رمز عبور؟</a>
-				<?php if ( get_option( 'users_can_register' ) ) : ?>
-					<span>•</span>
-					<a href="<?php echo esc_url( wp_registration_url() ); ?>">ساخت حساب کاربری جدید</a>
-				<?php endif; ?>
+				<a href="<?php echo esc_url( wp_lostpassword_url( $acct_url ) ); ?>">فراموشی رمز عبور؟</a>
 			</div>
 			<div class="kq-login-business-cta">
 				<strong style="display:block;margin-bottom:0.25rem;font-size:0.95rem;">صاحب کسب‌وکار حضوری یا آنلاین در قم هستید؟</strong>
@@ -2180,46 +2323,24 @@ function kojaqom_shortcode_user_account(): string {
 		return (string) ob_get_clean();
 	}
 
-	$user            = wp_get_current_user();
-	$mobile_notice   = '';
-	if (
-		isset( $_POST['kojaqom_save_account_mobile'], $_POST['_kq_mobile_nonce'] )
-		&& wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_kq_mobile_nonce'] ) ), 'kojaqom_save_account_mobile_' . $user->ID )
-	) {
-		$raw_mob = sanitize_text_field( wp_unslash( $_POST['kojaqom_mobile'] ?? '' ) );
-		$norm    = function_exists( 'kojaqom_normalize_iran_mobile' ) ? kojaqom_normalize_iran_mobile( $raw_mob ) : '';
-		if ( '' === $raw_mob ) {
-			delete_user_meta( $user->ID, 'kojaqom_mobile' );
-			$mobile_notice = 'شماره موبایل حساب شما حذف شد.';
-		} elseif ( '' === $norm ) {
-			$mobile_notice = 'شماره موبایل معتبر نیست (مثال: 09123456789).';
-		} else {
-			$dup = get_users(
-				array(
-					'meta_key'   => 'kojaqom_mobile',
-					'meta_value' => $norm,
-					'exclude'    => array( $user->ID ),
-					'number'     => 1,
-					'fields'     => 'ID',
-				)
-			);
-			if ( ! empty( $dup ) ) {
-				$mobile_notice = 'این شماره موبایل قبلاً برای حساب دیگری ثبت شده است.';
-			} else {
-				update_user_meta( $user->ID, 'kojaqom_mobile', $norm );
-				$mobile_notice = 'شماره موبایل شما با موفقیت ذخیره شد.';
-			}
-		}
-	}
-	$saved_mobile = (string) get_user_meta( $user->ID, 'kojaqom_mobile', true );
-
-	$comments = get_comments(
+	global $wpdb;
+	$t             = kojaqom_get_tables();
+	$user          = wp_get_current_user();
+	$saved_mobile  = (string) get_user_meta( $user->ID, 'kojaqom_mobile', true );
+	$sms_ready     = function_exists( 'kojaqom_is_sms_ready' ) && kojaqom_is_sms_ready();
+	$comments      = get_comments(
 		array(
 			'user_id' => $user->ID,
 			'number'  => 15,
 		)
 	);
-	$owner    = kojaqom_get_owner_by_wp_user( (int) $user->ID );
+	$recent_tickets = (array) $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT id, subject, category, status, updated_at FROM {$t['tickets']} WHERE reporter_user_id = %d AND owner_id = 0 ORDER BY id DESC LIMIT 5",
+			(int) $user->ID
+		)
+	);
+	$owner         = kojaqom_get_owner_by_wp_user( (int) $user->ID );
 	ob_start();
 	?>
 	<div class="kq-card" style="margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
@@ -2239,35 +2360,92 @@ function kojaqom_shortcode_user_account(): string {
 		</div>
 	</div>
 
-	<?php if ( ! user_can( $user->ID, 'manage_options' ) && function_exists( 'kojaqom_is_sms_ready' ) && kojaqom_is_sms_ready() ) : ?>
-		<div class="kq-card" style="margin-bottom:1.25rem;">
-			<h3 style="margin-top:0;">شماره موبایل جهت ورود پیامکی (OTP)</h3>
-			<form method="post" class="kq-inline-reply" style="flex-wrap:wrap;">
-				<?php wp_nonce_field( 'kojaqom_save_account_mobile_' . $user->ID, '_kq_mobile_nonce' ); ?>
-				<input type="hidden" name="kojaqom_save_account_mobile" value="1" />
-				<input type="tel" name="kojaqom_mobile" dir="ltr" class="kq-input" style="max-width:240px;" value="<?php echo esc_attr( $saved_mobile ); ?>" placeholder="09123456789" />
-				<button type="submit" class="kq-btn kq-btn-primary">ذخیره شماره موبایل</button>
-				<?php if ( '' !== $mobile_notice ) : ?>
-					<span class="kq-form-status"><?php echo esc_html( $mobile_notice ); ?></span>
-				<?php endif; ?>
+	<div class="kq-portal-grid" style="margin-bottom:1.25rem;">
+		<div class="kq-card">
+			<h3 style="margin-top:0;">ویرایش مشخصات و تغییر رمز عبور</h3>
+			<form class="kq-form-grid" data-kq-account-profile-form>
+				<div class="kq-field kq-field-full">
+					<label>نام نمایشی *</label>
+					<input type="text" name="display_name" class="kq-input" required minlength="2" value="<?php echo esc_attr( (string) $user->display_name ); ?>" />
+				</div>
+				<div class="kq-field">
+					<label>رمز عبور فعلی (فقط هنگام تغییر رمز)</label>
+					<input type="password" name="current_password" dir="ltr" class="kq-input" autocomplete="current-password" placeholder="••••••••" />
+				</div>
+				<div class="kq-field">
+					<label>رمز عبور جدید (حداقل ۸ کاراکتر)</label>
+					<input type="password" name="new_password" dir="ltr" class="kq-input" minlength="8" autocomplete="new-password" placeholder="در صورت عدم تغییر خالی بگذارید" />
+				</div>
+				<div class="kq-field-full" style="display:flex;gap:0.65rem;align-items:center;flex-wrap:wrap;">
+					<button type="submit" class="kq-btn kq-btn-primary">ذخیره تغییرات پروفایل</button>
+					<span class="kq-form-status" data-kq-form-status></span>
+				</div>
 			</form>
 		</div>
-	<?php endif; ?>
 
-	<div class="kq-card">
-		<h3><?php echo esc_html( (string) $pf['account_reviews_heading'] ); ?></h3>
-		<?php if ( empty( $comments ) ) : ?>
-			<p class="kq-muted"><?php echo esc_html( (string) $pf['account_reviews_empty'] ); ?></p>
-		<?php else : ?>
-			<ul class="kq-simple-list">
-				<?php foreach ( $comments as $c ) : ?>
-					<li>
-						<a href="<?php echo esc_url( get_permalink( (int) $c->comment_post_ID ) ); ?>"><?php echo esc_html( get_the_title( (int) $c->comment_post_ID ) ); ?></a>
-						<span class="kq-muted"><?php echo esc_html( wp_trim_words( $c->comment_content, 12 ) ); ?></span>
-					</li>
-				<?php endforeach; ?>
-			</ul>
+		<?php if ( ! user_can( $user->ID, 'manage_options' ) ) : ?>
+			<div class="kq-card" data-kq-account-mobile-box data-sms-ready="<?php echo $sms_ready ? '1' : '0'; ?>">
+				<h3 style="margin-top:0;"><?php echo $sms_ready ? 'تایید شماره موبایل جهت ورود پیامکی (OTP)' : 'شماره موبایل حساب کاربری'; ?></h3>
+				<p class="kq-muted" style="margin:0 0 0.75rem;font-size:0.86rem;">
+					<?php
+					echo esc_html(
+						$sms_ready
+							? 'برای جلوگیری از ثبت شماره دیگران، هنگام اتصال یا تغییر موبایل کد تایید ۶ رقمی پیامک می‌شود.'
+							: 'ثبت شماره موبایل جهت پیگیری سریع‌تر تیکت‌ها و گزارش‌ها (یکتا در کل سامانه).'
+					);
+					?>
+				</p>
+				<form class="kq-inline-reply" data-kq-mobile-send-form style="flex-wrap:wrap;">
+					<input type="tel" name="phone" dir="ltr" class="kq-input" style="max-width:240px;" value="<?php echo esc_attr( $saved_mobile ); ?>" placeholder="09123456789" required />
+					<button type="submit" class="kq-btn kq-btn-primary"><?php echo $sms_ready ? 'ارسال کد تایید' : 'ذخیره شماره موبایل'; ?></button>
+				</form>
+				<?php if ( $sms_ready ) : ?>
+					<form class="kq-inline-reply" data-kq-mobile-confirm-form hidden style="margin-top:0.65rem;flex-wrap:wrap;">
+						<input type="hidden" name="phone" value="" />
+						<input type="text" name="code" dir="ltr" inputmode="numeric" maxlength="6" class="kq-input" style="max-width:190px;" placeholder="کد ۶ رقمی" required />
+						<button type="submit" class="kq-btn kq-btn-primary">تایید و ثبت موبایل</button>
+					</form>
+				<?php endif; ?>
+				<div class="kq-form-status" data-kq-mobile-status style="margin-top:0.5rem;"></div>
+			</div>
 		<?php endif; ?>
+	</div>
+
+	<div class="kq-portal-grid">
+		<div class="kq-card">
+			<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+				<h3 style="margin:0;">آخرین تیکت‌ها و گزارش‌های تخلف من</h3>
+				<a class="kq-link" style="font-size:0.86rem;" href="<?php echo esc_url( kojaqom_get_page_url( 'user_tickets', 'user-tickets' ) ); ?>">مشاهده همه و ثبت تیکت جدید ←</a>
+			</div>
+			<?php if ( empty( $recent_tickets ) ) : ?>
+				<p class="kq-muted" style="margin:0;">تاکنون تیکت یا گزارش تخلفی ثبت نکرده‌اید.</p>
+			<?php else : ?>
+				<ul class="kq-simple-list">
+					<?php foreach ( $recent_tickets as $rtk ) : ?>
+						<li>
+							<a href="<?php echo esc_url( kojaqom_get_page_url( 'user_tickets', 'user-tickets' ) ); ?>">#<?php echo esc_html( (string) $rtk->id ); ?> — <?php echo esc_html( (string) $rtk->subject ); ?></a>
+							<span class="kq-badge"><?php echo esc_html( kojaqom_label( 'ticket_status', (string) $rtk->status ) ); ?></span>
+						</li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+		</div>
+
+		<div class="kq-card">
+			<h3 style="margin-top:0;"><?php echo esc_html( (string) $pf['account_reviews_heading'] ); ?></h3>
+			<?php if ( empty( $comments ) ) : ?>
+				<p class="kq-muted"><?php echo esc_html( (string) $pf['account_reviews_empty'] ); ?></p>
+			<?php else : ?>
+				<ul class="kq-simple-list">
+					<?php foreach ( $comments as $c ) : ?>
+						<li>
+							<a href="<?php echo esc_url( get_permalink( (int) $c->comment_post_ID ) ); ?>"><?php echo esc_html( get_the_title( (int) $c->comment_post_ID ) ); ?></a>
+							<span class="kq-muted"><?php echo esc_html( wp_trim_words( $c->comment_content, 12 ) ); ?></span>
+						</li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+		</div>
 	</div>
 	<?php
 	return (string) ob_get_clean();
@@ -2298,29 +2476,14 @@ function kojaqom_shortcode_user_tickets(): string {
 			<?php if ( $target_place instanceof WP_Post ) : ?>
 				<div class="kq-lock-banner" style="padding:0.85rem 1rem;border-radius:10px;margin-bottom:1rem;">
 					<strong style="display:block;color:#991b1b;margin-bottom:0.25rem;">⚠ گزارش تخلف درباره: <?php echo esc_html( get_the_title( $target_place ) ); ?></strong>
-					<p style="margin:0;font-size:0.88rem;color:#450a0a;">برای ثبت گزارش تخلف و پیگیری پاسخ واحد نظارت، ابتدا وارد حساب کاربری خود شوید. پس از ورود به‌طور خودکار به فرم تیکت این کسب‌وکار هدایت می‌شوید.</p>
+					<p style="margin:0;font-size:0.88rem;color:#450a0a;">برای ثبت گزارش تخلف و پیگیری پاسخ واحد نظارت، ابتدا وارد شوید یا در کمتر از ۳۰ ثانیه ثبت‌نام کنید. پس از ورود به‌طور خودکار به فرم تیکت این کسب‌وکار هدایت می‌شوید.</p>
 				</div>
 			<?php else : ?>
-				<p class="kq-muted">برای ثبت تیکت پشتیبانی، گزارش تخلف کسب‌وکارها و مشاهده پاسخ کارشناسان، لطفاً ابتدا وارد حساب کاربری خود شوید.</p>
+				<p class="kq-muted">برای ثبت تیکت پشتیبانی، گزارش تخلف کسب‌وکارها و مشاهده پاسخ کارشناسان، وارد حساب خود شوید یا حساب کاربری جدید بسازید.</p>
 			<?php endif; ?>
-			<?php
-			wp_login_form(
-				array(
-					'redirect'       => $current_url,
-					'label_username' => 'نام کاربری یا ایمیل',
-					'label_password' => 'رمز عبور',
-					'label_remember' => 'مرا به خاطر بسپار',
-					'label_log_in'   => 'ورود و ادامه به صفحه تیکت',
-				)
-			);
-			kojaqom_render_sms_otp_box( 'account', $current_url );
-			?>
+			<?php kojaqom_render_citizen_auth_tabs( $current_url, 'ورود و ادامه به صفحه تیکت' ); ?>
 			<div class="kq-login-links">
 				<a href="<?php echo esc_url( wp_lostpassword_url( $current_url ) ); ?>">فراموشی رمز عبور؟</a>
-				<?php if ( get_option( 'users_can_register' ) ) : ?>
-					<span>•</span>
-					<a href="<?php echo esc_url( wp_registration_url() ); ?>">ساخت حساب کاربری جدید</a>
-				<?php endif; ?>
 				<?php if ( $target_place instanceof WP_Post ) : ?>
 					<span>•</span>
 					<a href="<?php echo esc_url( get_permalink( $target_place ) ); ?>">بازگشت به صفحه کسب‌وکار</a>
@@ -2595,17 +2758,20 @@ function kojaqom_shortcode_brand_profile(): string {
 		return (string) ob_get_clean();
 	}
 
+	$brand_blocked_ids = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
 	echo '<div class="kq-grid-3">';
 	foreach ( $owners as $o ) {
 		$branches_count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t['branches']} WHERE owner_id = %d AND status = 'active'", (int) $o->id ) );
-		$places         = get_posts(
-			array(
-				'post_type'      => 'kojaqom_place',
-				'post_status'    => 'publish',
-				'posts_per_page' => 5,
-				'meta_query'     => array( array( 'key' => '_kojaqom_owner_id', 'value' => (int) $o->id ) ),
-			)
+		$brand_place_q  = array(
+			'post_type'      => 'kojaqom_place',
+			'post_status'    => 'publish',
+			'posts_per_page' => 5,
+			'meta_query'     => array( array( 'key' => '_kojaqom_owner_id', 'value' => (int) $o->id ) ),
 		);
+		if ( ! empty( $brand_blocked_ids ) ) {
+			$brand_place_q['post__not_in'] = $brand_blocked_ids;
+		}
+		$places = get_posts( $brand_place_q );
 		?>
 		<article class="kq-card">
 			<span class="kq-badge kq-badge-teal"><?php echo esc_html( kojaqom_label( 'plan', (string) $o->plan_type ) ); ?> • <?php echo esc_html( (string) $p['brands_verified_suffix'] ); ?></span>

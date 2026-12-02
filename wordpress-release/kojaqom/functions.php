@@ -1,6 +1,6 @@
 <?php
 /**
- * KojaQom Theme Functions, Dynamic Appearance CSS Vars, SEO JSON-LD & 100% Self-Hosted RTL Assets (v2.3.0).
+ * KojaQom Theme Functions, Dynamic Appearance CSS Vars, SEO JSON-LD & 100% Self-Hosted RTL Assets (v2.8.0).
  *
  * @package KojaQom
  */
@@ -9,7 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'KOJAQOM_THEME_VERSION', '2.3.0' );
+define( 'KOJAQOM_THEME_VERSION', '2.8.0' );
 
 /**
  * Safe theme helper to read any editable display page field from System Management.
@@ -188,6 +188,81 @@ add_action(
 );
 
 /**
+ * Send defensive HTTP security headers on frontend WordPress responses.
+ */
+add_action(
+	'send_headers',
+	static function (): void {
+		if ( headers_sent() || is_admin() ) {
+			return;
+		}
+		header( 'X-Content-Type-Options: nosniff' );
+		header( 'Referrer-Policy: strict-origin-when-cross-origin' );
+		header( 'Permissions-Policy: camera=(), microphone=()' );
+	}
+);
+
+/**
+ * Automatically set noindex/nofollow and exclude blocked or temporarily hidden places from XML sitemaps (WP Core + Rank Math).
+ */
+add_filter(
+	'wp_robots',
+	static function ( array $robots ): array {
+		if ( is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( (int) get_queried_object_id() ) ) {
+			$robots['noindex']  = true;
+			$robots['nofollow'] = true;
+			unset( $robots['index'], $robots['follow'] );
+		}
+		return $robots;
+	},
+	99
+);
+
+add_filter(
+	'rank_math/frontend/robots',
+	static function ( $robots ) {
+		if ( is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( (int) get_queried_object_id() ) ) {
+			if ( is_array( $robots ) ) {
+				$robots['index']  = 'noindex';
+				$robots['follow'] = 'nofollow';
+			}
+		}
+		return $robots;
+	},
+	99
+);
+
+add_filter(
+	'wp_sitemaps_posts_query_args',
+	static function ( array $args, string $post_type ): array {
+		if ( 'kojaqom_place' === $post_type && function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
+			$hidden = kojaqom_get_hidden_or_blocked_place_ids();
+			if ( ! empty( $hidden ) ) {
+				$existing             = isset( $args['post__not_in'] ) && is_array( $args['post__not_in'] ) ? array_map( 'intval', $args['post__not_in'] ) : array();
+				$args['post__not_in'] = array_values( array_unique( array_merge( $existing, $hidden ) ) );
+			}
+		}
+		return $args;
+	},
+	10,
+	2
+);
+
+add_filter(
+	'rank_math/sitemap/entry',
+	static function ( $url, string $type, $object ) {
+		if ( 'post' === $type && is_object( $object ) && isset( $object->ID, $object->post_type ) && 'kojaqom_place' === $object->post_type ) {
+			if ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( (int) $object->ID ) ) {
+				return false;
+			}
+		}
+		return $url;
+	},
+	10,
+	3
+);
+
+/**
  * Record authentic real visitor page views on single business pages (shared IP dedup prevents double-counting with JS beacon).
  */
 add_action(
@@ -196,8 +271,12 @@ add_action(
 		if ( ! is_singular( 'kojaqom_place' ) || is_admin() || wp_is_json_request() ) {
 			return;
 		}
+		$pid = (int) get_queried_object_id();
+		if ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $pid ) ) {
+			return;
+		}
 		if ( function_exists( 'kojaqom_record_place_metric' ) ) {
-			kojaqom_record_place_metric( (int) get_queried_object_id(), 'view', true );
+			kojaqom_record_place_metric( $pid, 'view', true );
 		}
 	}
 );
@@ -217,6 +296,10 @@ add_action(
 		$og_url   = is_singular() ? get_permalink() : home_url( '/' );
 		$og_img   = is_singular() ? kojaqom_get_card_image( get_the_ID() ) : kojaqom_resolve_theme_image( kojaqom_ui( 'home', 'hero_image', 'hero_qom_skyline_1794248980296.jpg' ) );
 		$og_type  = is_singular( 'kojaqom_article' ) ? 'article' : 'website';
+
+		if ( is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( (int) get_queried_object_id() ) ) {
+			return;
+		}
 
 		$has_seo_plugin = defined( 'WPSEO_VERSION' ) || defined( 'RANK_MATH_VERSION' ) || defined( 'AIOSEO_VERSION' ) || defined( 'SEOPRESS_VERSION' );
 		if ( ! $has_seo_plugin ) {
@@ -375,6 +458,9 @@ add_action(
 			$pos     = 1;
 			foreach ( $c_ids as $pl_id ) {
 				if ( 'publish' !== get_post_status( $pl_id ) ) {
+					continue;
+				}
+				if ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $pl_id ) ) {
 					continue;
 				}
 				$items[] = array(

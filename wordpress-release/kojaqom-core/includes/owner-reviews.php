@@ -10,6 +10,39 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
+ * Close reviews on places that are display-blocked, violation-blocked, or temporarily hidden.
+ */
+add_filter(
+	'comments_open',
+	static function ( bool $open, $post_id ): bool {
+		$pid = (int) $post_id;
+		if ( $open && $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) && function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $pid ) ) {
+			return false;
+		}
+		return $open;
+	},
+	20,
+	2
+);
+
+/**
+ * Reject direct POST submissions to wp-comments-post.php for unavailable places.
+ */
+add_filter(
+	'preprocess_comment',
+	static function ( array $commentdata ): array {
+		$pid = isset( $commentdata['comment_post_ID'] ) ? absint( $commentdata['comment_post_ID'] ) : 0;
+		if ( $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) && function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $pid ) ) {
+			if ( function_exists( 'wp_die' ) ) {
+				wp_die( 'امکان ثبت دیدگاه برای این کسب‌وکار در حال حاضر وجود ندارد.', 'محدودیت ثبت دیدگاه', array( 'response' => 403 ) );
+			}
+		}
+		return $commentdata;
+	},
+	5
+);
+
+/**
  * Save review rating meta when a comment is posted on `kojaqom_place`.
  */
 add_action(

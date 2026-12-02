@@ -22,9 +22,11 @@ $hood_val     = isset( $_GET['neighborhood'] ) ? sanitize_title( wp_unslash( $_G
 $type_val     = isset( $_GET['place_type'] ) ? sanitize_key( wp_unslash( $_GET['place_type'] ) ) : '';
 $amenity_val  = isset( $_GET['amenity'] ) ? sanitize_title( wp_unslash( $_GET['amenity'] ) ) : '';
 $price_val    = isset( $_GET['price'] ) ? sanitize_key( wp_unslash( $_GET['price'] ) ) : '';
-$promoted_val = ! empty( $_GET['promoted'] );
-$open_now_val = ! empty( $_GET['open_now'] );
-$sort_val     = isset( $_GET['sort'] ) ? sanitize_key( wp_unslash( $_GET['sort'] ) ) : 'featured';
+$promoted_val  = ! empty( $_GET['promoted'] );
+$open_now_val  = ! empty( $_GET['open_now'] );
+$has_offer_val = ! empty( $_GET['has_offer'] );
+$verified_val  = ! empty( $_GET['verified'] );
+$sort_val      = isset( $_GET['sort'] ) ? sanitize_key( wp_unslash( $_GET['sort'] ) ) : 'featured';
 ?>
 <form class="kq-filter-bar kq-card" method="get" action="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>">
 	<input type="search" name="q" class="kq-input" value="<?php echo esc_attr( $q_val ); ?>" placeholder="<?php echo esc_attr( kojaqom_ui( 'explore', 'search_placeholder', 'جستجوی نام مکان، کافه، محله...' ) ); ?>" />
@@ -83,9 +85,19 @@ $sort_val     = isset( $_GET['sort'] ) ? sanitize_key( wp_unslash( $_GET['sort']
 		<span><?php echo esc_html( kojaqom_ui( 'explore', 'open_now_label', 'فقط اکنون باز' ) ); ?></span>
 	</label>
 
+	<label class="kq-check-inline">
+		<input type="checkbox" name="has_offer" value="1" <?php checked( $has_offer_val ); ?> />
+		<span>دارای تخفیف فعال</span>
+	</label>
+
+	<label class="kq-check-inline">
+		<input type="checkbox" name="verified" value="1" <?php checked( $verified_val ); ?> />
+		<span>تاییدشده (تیک آبی)</span>
+	</label>
+
 	<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( kojaqom_ui( 'explore', 'filter_btn', 'اعمال فیلتر' ) ); ?></button>
 	<?php
-	$has_active_filters = ( '' !== $q_val || '' !== $cat_val || '' !== $hood_val || '' !== $type_val || '' !== $amenity_val || '' !== $price_val || $promoted_val || $open_now_val || 'featured' !== $sort_val );
+	$has_active_filters = ( '' !== $q_val || '' !== $cat_val || '' !== $hood_val || '' !== $type_val || '' !== $amenity_val || '' !== $price_val || $promoted_val || $open_now_val || $has_offer_val || $verified_val || 'featured' !== $sort_val );
 	if ( $has_active_filters ) :
 		?>
 		<a class="kq-btn kq-btn-outline" href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'explore', 'reset_btn', 'پاک‌سازی فیلترها' ) ); ?></a>

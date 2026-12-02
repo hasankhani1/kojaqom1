@@ -26,6 +26,7 @@ $physical_clause = array(
 	array( 'key' => '_kojaqom_place_type', 'compare' => 'NOT EXISTS' ),
 	array( 'key' => '_kojaqom_place_type', 'value' => 'online_business', 'compare' => '!=' ),
 );
+$hidden_place_ids = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
 
 foreach ( $sections as $sec ) :
 	if ( empty( $sec['enabled'] ) ) {
@@ -93,6 +94,7 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
+				'post__not_in'   => $hidden_place_ids,
 				'meta_query'     => array(
 					'relation' => 'AND',
 					array( 'key' => '_kojaqom_is_featured', 'value' => '1' ),
@@ -124,6 +126,7 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
+				'post__not_in'   => $hidden_place_ids,
 				'meta_query'     => array(
 					array(
 						'key'   => '_kojaqom_place_type',
@@ -212,17 +215,28 @@ foreach ( $sections as $sec ) :
 		$home_offers = array();
 		if ( function_exists( 'kojaqom_get_tables' ) ) {
 			$t_off       = kojaqom_get_tables();
-			$home_offers = $wpdb->get_results(
+			$home_offers = (array) $wpdb->get_results(
 				$wpdb->prepare(
 					"SELECT o.*, p.post_title AS place_title
 					 FROM {$t_off['offers']} o
 					 INNER JOIN {$wpdb->posts} p ON p.ID = o.place_id AND p.post_status = 'publish' AND p.post_type = 'kojaqom_place'
 					 WHERE o.status = 'active' AND o.expires_at >= %s
 					 ORDER BY o.expires_at ASC, o.id DESC
-					 LIMIT 3",
+					 LIMIT 12",
 					current_time( 'mysql' )
 				)
 			);
+			if ( ! empty( $hidden_place_ids ) && ! empty( $home_offers ) ) {
+				$home_offers = array_values(
+					array_filter(
+						$home_offers,
+						static function ( $hoff_row ) use ( $hidden_place_ids ): bool {
+							return ! in_array( (int) $hoff_row->place_id, $hidden_place_ids, true );
+						}
+					)
+				);
+			}
+			$home_offers = array_slice( $home_offers, 0, 3 );
 		}
 		$offers_page_url = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'offers', 'special-offers' ) : home_url( '/special-offers/' );
 		$q               = new WP_Query(
@@ -230,6 +244,7 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
+				'post__not_in'   => $hidden_place_ids,
 				'meta_query'     => array( array( 'key' => '_kojaqom_is_promoted', 'value' => '1' ) ),
 			)
 		);
@@ -245,14 +260,20 @@ foreach ( $sections as $sec ) :
 						<a class="kq-link" href="<?php echo esc_url( $offers_page_url ); ?>">مشاهده همه تخفیف‌ها و پیشنهادها ←</a>
 					</div>
 					<?php if ( ! empty( $home_offers ) ) : ?>
+						<?php $now_home_ts = current_time( 'timestamp' ); ?>
 						<div class="kq-grid-3" style="margin-bottom:1.5rem;">
 							<?php foreach ( $home_offers as $hoff ) :
-								$hpid   = (int) $hoff->place_id;
-								$hexp   = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $hoff->expires_at ) : substr( (string) $hoff->expires_at, 0, 10 );
+								$hpid      = (int) $hoff->place_id;
+								$hexp      = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $hoff->expires_at ) : substr( (string) $hoff->expires_at, 0, 10 );
+								$hexp_ts   = strtotime( (string) $hoff->expires_at );
+								$h_rem_hrs = ( $hexp_ts && $hexp_ts > $now_home_ts ) ? (int) ceil( ( $hexp_ts - $now_home_ts ) / HOUR_IN_SECONDS ) : 0;
 								?>
 								<article class="kq-card kq-offer-card">
 									<div class="kq-offer-head">
 										<span class="kq-badge kq-badge-rose">🏷 <?php echo esc_html( (string) $hoff->discount_label ); ?></span>
+										<?php if ( $h_rem_hrs > 0 && $h_rem_hrs <= 48 ) : ?>
+											<span class="kq-badge kq-badge-amber">⏳ رو به اتمام</span>
+										<?php endif; ?>
 										<?php if ( function_exists( 'kojaqom_label' ) ) : ?>
 											<span class="kq-badge <?php echo 'online' === (string) $hoff->offer_scope ? 'kq-badge-indigo' : 'kq-badge-teal'; ?>"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $hoff->offer_scope ) ); ?></span>
 										<?php endif; ?>
@@ -297,6 +318,7 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
+				'post__not_in'   => $hidden_place_ids,
 				'meta_query'     => array( $physical_clause ),
 			)
 		);

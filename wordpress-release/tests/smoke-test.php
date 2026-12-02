@@ -25,22 +25,35 @@ define( 'DAY_IN_SECONDS', 86400 );
 
 // Minimal WordPress runtime harness state.
 $GLOBALS['__wp'] = array(
-	'actions'    => array(),
-	'cpts'       => array(),
-	'taxonomies' => array(),
-	'shortcodes' => array(),
-	'roles'      => array(),
-	'rest'       => array(),
-	'menus'      => array(),
-	'options'    => array(),
-	'pages'      => array(),
-	'postmeta'   => array(),
-	'db_sql'     => '',
+	'actions'         => array(),
+	'cpts'            => array(),
+	'taxonomies'      => array(),
+	'shortcodes'      => array(),
+	'roles'           => array(),
+	'rest'            => array(),
+	'menus'           => array(),
+	'options'         => array(),
+	'pages'           => array(),
+	'postmeta'        => array(),
+	'post_types'      => array(),
+	'post_statuses'   => array(),
+	'post_titles'     => array(),
+	'transients'      => array(),
+	'users'           => array(),
+	'usermeta'        => array(),
+	'current_user_id' => 0,
+	'queried_id'      => 0,
+	'is_singular_pt'  => '',
+	'db_sql'          => '',
 );
 
 class WP_Role {
 	public array $caps = array();
 	public function add_cap( string $cap ): void { $this->caps[ $cap ] = true; }
+}
+class WP_Error {
+	public function __construct( public string $code = '', public string $message = '' ) {}
+	public function get_error_code(): string { return $this->code; }
 }
 class WP_REST_Server {
 	public const READABLE  = 'GET';
@@ -49,11 +62,23 @@ class WP_REST_Server {
 class WP_Post { public int $ID = 1; }
 class WP_Term { public int $term_id = 1; public string $name = ''; public string $slug = ''; public string $description = ''; }
 class WP_Query {}
-class WP_User { public int $ID = 1; public array $roles = array( 'administrator' ); public string $display_name = 'Admin'; public string $user_email = 'admin@kojaqom.ir'; }
-class WP_REST_Request {
+class WP_User {
+	public int $ID              = 1;
+	public array $roles         = array( 'administrator' );
+	public string $user_login   = 'admin';
+	public string $user_pass    = 'hash:AdminPass123';
+	public string $display_name = 'Admin';
+	public string $user_email   = 'admin@kojaqom.ir';
+}
+class WP_REST_Request implements ArrayAccess {
 	private array $params;
 	public function __construct( array $params = array() ) { $this->params = $params; }
 	public function get_param( string $k ) { return $this->params[ $k ] ?? null; }
+	public function offsetExists( $offset ): bool { return isset( $this->params[ $offset ] ); }
+	#[\ReturnTypeWillChange]
+	public function offsetGet( $offset ) { return $this->params[ $offset ] ?? null; }
+	public function offsetSet( $offset, $value ): void { $this->params[ $offset ] = $value; }
+	public function offsetUnset( $offset ): void { unset( $this->params[ $offset ] ); }
 }
 class WP_REST_Response { public function __construct( public $data = null, public int $status = 200 ) {} }
 
@@ -61,14 +86,20 @@ class WPDB_Stub {
 	public string $prefix   = 'wp_';
 	public string $posts    = 'wp_posts';
 	public string $postmeta = 'wp_postmeta';
+	public string $options  = 'wp_options';
 	public int $insert_id   = 1;
+	public array $inserts   = array();
 	public function get_charset_collate(): string { return 'DEFAULT CHARSET=utf8mb4'; }
 	public function prepare( string $q, ...$args ): string { return $q; }
 	public function get_var( string $q ) { return 0; }
 	public function get_row( string $q ) { return null; }
 	public function get_results( string $q ): array { return array(); }
 	public function get_col( string $q ): array { return array(); }
-	public function insert( string $t, array $d, array $f = array() ): int { return 1; }
+	public function insert( string $t, array $d, array $f = array() ): int {
+		$this->inserts[] = array( 'table' => $t, 'data' => $d );
+		++$this->insert_id;
+		return 1;
+	}
 	public function update( string $t, array $d, array $w, array $f = array(), array $wf = array() ): int { return 1; }
 	public function query( string $q ): int { return 1; }
 }
@@ -94,6 +125,15 @@ function do_action( string $hook, ...$args ): void {
 		$cb( ...$args );
 	}
 }
+function apply_filters( string $hook, $value, ...$args ) {
+	foreach ( $GLOBALS['__wp']['actions'][ $hook ] ?? array() as $cb ) {
+		$value = $cb( $value, ...$args );
+	}
+	return $value;
+}
+function get_transient( string $k ) { return $GLOBALS['__wp']['transients'][ $k ] ?? false; }
+function set_transient( string $k, $v, int $exp = 0 ): bool { $GLOBALS['__wp']['transients'][ $k ] = $v; return true; }
+function delete_transient( string $k ): bool { unset( $GLOBALS['__wp']['transients'][ $k ] ); return true; }
 function get_post_meta( int $post_id, string $key = '', bool $single = false ) {
 	$val = $GLOBALS['__wp']['postmeta'][ $post_id ][ $key ] ?? '';
 	return $single ? $val : ( '' === $val ? array() : array( $val ) );
@@ -116,10 +156,23 @@ function add_role( string $r, string $label, array $caps ): void { $GLOBALS['__w
 function get_option( string $k, $def = false ) { return $GLOBALS['__wp']['options'][ $k ] ?? $def; }
 function update_option( string $k, $v ): bool { $GLOBALS['__wp']['options'][ $k ] = $v; return true; }
 function wp_parse_args( $args, array $defaults = array() ): array { return array_merge( $defaults, is_array( $args ) ? $args : array() ); }
-function get_post_status( int $id ) { return false; }
+function get_post_status( int $id ) { return $GLOBALS['__wp']['post_statuses'][ $id ] ?? false; }
+function get_post_type( int $id ) { return $GLOBALS['__wp']['post_types'][ $id ] ?? false; }
+function get_the_title( int $id = 0 ): string { return (string) ( $GLOBALS['__wp']['post_titles'][ $id ] ?? 'کسب‌وکار نمونه' ); }
+function is_singular( $pt = '' ): bool { return '' === $pt ? '' !== $GLOBALS['__wp']['is_singular_pt'] : $pt === $GLOBALS['__wp']['is_singular_pt']; }
+function get_queried_object_id(): int { return (int) $GLOBALS['__wp']['queried_id']; }
+function current_time( string $type = 'mysql' ): string {
+	if ( 'mysql' === $type ) {
+		return '2026-06-01 12:00:00';
+	}
+	if ( 'timestamp' === $type ) {
+		return (string) strtotime( '2026-06-01 12:00:00' );
+	}
+	return gmdate( $type, strtotime( '2026-06-01 12:00:00' ) );
+}
 function get_page_by_path( string $slug, $out = 'OBJECT', $pt = 'page' ) { return null; }
 function wp_insert_post( array $p ): int { $id = count( $GLOBALS['__wp']['pages'] ) + 1; $GLOBALS['__wp']['pages'][ $id ] = $p; return $id; }
-function is_wp_error( $v ): bool { return false; }
+function is_wp_error( $v ): bool { return $v instanceof WP_Error; }
 function wp_next_scheduled( string $h ) { return false; }
 function wp_schedule_event( int $t, string $r, string $h ): bool { return true; }
 function wp_unschedule_event( int $t, string $h ): bool { return true; }
@@ -133,11 +186,83 @@ function sanitize_text_field( string $s ): string { return trim( strip_tags( $s 
 function sanitize_textarea_field( string $s ): string { return trim( strip_tags( $s ) ); }
 function sanitize_key( string $k ): string { return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $k ) ); }
 function sanitize_file_name( string $s ): string { return preg_replace( '/[^a-zA-Z0-9._-]/', '', $s ); }
-function esc_url_raw( string $u ): string { return filter_var( $u, FILTER_SANITIZE_URL ) ?: ''; }
+function sanitize_user( string $u, bool $strict = false ): string { return preg_replace( '/[^a-zA-Z0-9._-]/', '', $u ); }
+function esc_url_raw( string $u, ?array $protocols = null ): string { return filter_var( $u, FILTER_SANITIZE_URL ) ?: ''; }
 function wp_kses_post( string $h ): string { return strip_tags( $h, '<p><strong><em><ul><ol><li><br><a>' ); }
 function wp_unslash( $v ) { return $v; }
 function absint( $v ): int { return abs( (int) $v ); }
-function is_user_logged_in(): bool { return false; }
+function is_email( string $e ) { return false !== filter_var( $e, FILTER_VALIDATE_EMAIL ) ? $e : false; }
+function is_user_logged_in(): bool { return (int) ( $GLOBALS['__wp']['current_user_id'] ?? 0 ) > 0; }
+function get_current_user_id(): int { return (int) ( $GLOBALS['__wp']['current_user_id'] ?? 0 ); }
+function wp_set_current_user( int $uid ): void { $GLOBALS['__wp']['current_user_id'] = $uid; }
+function wp_set_auth_cookie( int $uid, bool $remember = false ): void {}
+function current_user_can( string $cap ): bool { return false; }
+function wp_hash_password( string $pw ): string { return 'hash:' . $pw; }
+function wp_check_password( string $pw, string $hash, int $uid = 0 ): bool { return hash_equals( $hash, 'hash:' . $pw ); }
+function wp_generate_password( int $len = 12, bool $sp = true, bool $esp = false ): string { return substr( bin2hex( random_bytes( max( 4, $len ) ) ), 0, $len ); }
+function email_exists( string $email ) {
+	foreach ( $GLOBALS['__wp']['users'] as $u ) {
+		if ( strtolower( $u->user_email ) === strtolower( $email ) ) {
+			return $u->ID;
+		}
+	}
+	return false;
+}
+function username_exists( string $login ) {
+	foreach ( $GLOBALS['__wp']['users'] as $u ) {
+		if ( strtolower( $u->user_login ) === strtolower( $login ) ) {
+			return $u->ID;
+		}
+	}
+	return false;
+}
+function wp_create_user( string $login, string $pw, string $email ): int {
+	$id              = count( $GLOBALS['__wp']['users'] ) + 100;
+	$u               = new WP_User();
+	$u->ID           = $id;
+	$u->user_login   = $login;
+	$u->user_pass    = wp_hash_password( $pw );
+	$u->user_email   = $email;
+	$u->display_name = $login;
+	$u->roles        = array( 'subscriber' );
+	$GLOBALS['__wp']['users'][ $id ] = $u;
+	return $id;
+}
+function wp_update_user( array $args ) {
+	$id = (int) ( $args['ID'] ?? 0 );
+	if ( ! isset( $GLOBALS['__wp']['users'][ $id ] ) ) {
+		return new WP_Error( 'not_found', 'User not found' );
+	}
+	$u = $GLOBALS['__wp']['users'][ $id ];
+	if ( isset( $args['display_name'] ) ) { $u->display_name = (string) $args['display_name']; }
+	if ( isset( $args['role'] ) ) { $u->roles = array( (string) $args['role'] ); }
+	if ( isset( $args['user_pass'] ) ) { $u->user_pass = wp_hash_password( (string) $args['user_pass'] ); }
+	return $id;
+}
+function get_userdata( int $uid ) { return $GLOBALS['__wp']['users'][ $uid ] ?? false; }
+function update_user_meta( int $uid, string $k, $v ): bool { $GLOBALS['__wp']['usermeta'][ $uid ][ $k ] = $v; return true; }
+function get_user_meta( int $uid, string $k = '', bool $single = false ) {
+	$v = $GLOBALS['__wp']['usermeta'][ $uid ][ $k ] ?? '';
+	return $single ? $v : ( '' === $v ? array() : array( $v ) );
+}
+function get_users( array $args = array() ): array {
+	$mk      = (string) ( $args['meta_key'] ?? '' );
+	$mv      = (string) ( $args['meta_value'] ?? '' );
+	$exclude = array_map( 'intval', (array) ( $args['exclude'] ?? array() ) );
+	$out     = array();
+	foreach ( $GLOBALS['__wp']['usermeta'] as $uid => $meta ) {
+		if ( in_array( (int) $uid, $exclude, true ) ) {
+			continue;
+		}
+		if ( '' !== $mk && (string) ( $meta[ $mk ] ?? '' ) === $mv ) {
+			$out[] = (int) $uid;
+		}
+	}
+	return $out;
+}
+function wp_validate_redirect( string $location, string $fallback = '' ): string { return '' !== $location ? $location : $fallback; }
+function admin_url( string $p = '' ): string { return 'https://kojaqom.ir/wp-admin/' . ltrim( $p, '/' ); }
+function wp_mail( $to, string $subject, string $message, $headers = '' ): bool { return true; }
 function get_permalink( $post = 0 ): string { return 'https://kojaqom.ir/?p=' . ( is_object( $post ) ? (int) $post->ID : (int) $post ); }
 function add_query_arg( $k, $v = '', string $url = '' ): string { return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . rawurlencode( (string) $k ) . '=' . rawurlencode( (string) $v ); }
 function esc_attr( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
@@ -436,6 +561,138 @@ $display_vis_ok = $vis_pb_ok && $vis_th_ok && $vis_exp_ok && $vis_allow_ok
 	&& ( false !== strpos( $metaboxes_src, 'kojaqom_visibility_status' ) )
 	&& ( false !== strpos( $metaboxes_src, 'kojaqom_hidden_until' ) );
 
+// Test v2.8.0 Security & Consistency Audit Fixes (PoC Verification).
+$GLOBALS['__wp']['post_types'][502]    = 'kojaqom_place';
+$GLOBALS['__wp']['post_statuses'][502] = 'publish';
+$GLOBALS['__wp']['post_titles'][502]   = 'کسب‌وکار مخفی موقت';
+$GLOBALS['__wp']['post_types'][504]    = 'kojaqom_place';
+$GLOBALS['__wp']['post_statuses'][504] = 'publish';
+$GLOBALS['__wp']['post_titles'][504]   = 'کافه نمونه صفاییه';
+
+// 1) Guest correction report isolation (`owner_id = 0`, `sender_role = 'user'`).
+$wpdb->inserts      = array();
+$guest_report_resp  = kojaqom_rest_create_report(
+	new WP_REST_Request(
+		array(
+			'place_id' => 504,
+			'reason'   => 'تلفن اشتباه',
+			'details'  => 'شماره تماس جدید ثبت شده در تابلو مغازه متفاوت است.',
+			'reporter' => 'مهمان تست',
+		)
+	)
+);
+$ticket_insert_row  = null;
+$msg_insert_row     = null;
+foreach ( $wpdb->inserts as $ins ) {
+	if ( false !== strpos( $ins['table'], 'tickets' ) && false === strpos( $ins['table'], 'messages' ) ) {
+		$ticket_insert_row = $ins['data'];
+	}
+	if ( false !== strpos( $ins['table'], 'ticket_messages' ) ) {
+		$msg_insert_row = $ins['data'];
+	}
+}
+$guest_report_iso_ok = ( $guest_report_resp instanceof WP_REST_Response && 201 === $guest_report_resp->status )
+	&& is_array( $ticket_insert_row ) && ( 0 === (int) ( $ticket_insert_row['owner_id'] ?? -1 ) )
+	&& is_array( $msg_insert_row ) && ( 'user' === (string) ( $msg_insert_row['sender_role'] ?? '' ) );
+
+// 2) Unavailable place guards across REST (track, report, claim), Reviews (`comments_open`), and SEO (`wp_robots` + Rank Math).
+$unavail_track_resp  = kojaqom_rest_track_place_event( new WP_REST_Request( array( 'id' => 502, 'metric' => 'view' ) ) );
+$unavail_report_resp = kojaqom_rest_create_report( new WP_REST_Request( array( 'place_id' => 502, 'details' => 'گزارش روی مکان مخفی' ) ) );
+$unavail_claim_resp  = kojaqom_rest_create_claim_request( new WP_REST_Request( array( 'place_id' => 502, 'name' => 'تست', 'phone' => '09121112233' ) ) );
+$comments_closed_ok  = ( false === apply_filters( 'comments_open', true, 502 ) )
+	&& ( true === apply_filters( 'comments_open', true, 504 ) );
+$GLOBALS['__wp']['is_singular_pt'] = 'kojaqom_place';
+$GLOBALS['__wp']['queried_id']     = 502;
+$wp_robots_res                     = apply_filters( 'wp_robots', array() );
+$rm_robots_res                     = apply_filters( 'rank_math/frontend/robots', array( 'index' => 'index', 'follow' => 'follow' ) );
+$GLOBALS['__wp']['is_singular_pt'] = '';
+$GLOBALS['__wp']['queried_id']     = 0;
+$unavail_guards_ok                 = ( $unavail_track_resp instanceof WP_REST_Response && 403 === $unavail_track_resp->status )
+	&& ( $unavail_report_resp instanceof WP_REST_Response && 403 === $unavail_report_resp->status )
+	&& ( $unavail_claim_resp instanceof WP_REST_Response && 403 === $unavail_claim_resp->status )
+	&& $comments_closed_ok
+	&& ! empty( $wp_robots_res['noindex'] ) && ! empty( $wp_robots_res['nofollow'] )
+	&& ( 'noindex' === ( $rm_robots_res['index'] ?? '' ) ) && ( 'nofollow' === ( $rm_robots_res['follow'] ?? '' ) );
+
+// 3) WordPress password login brute-force rate limiter (8 fails -> 15 min lockout, cleared on wp_login).
+for ( $i = 0; $i < 8; ++$i ) {
+	do_action( 'wp_login_failed', 'qom_victim' );
+}
+$auth_blocked = apply_filters( 'authenticate', null, 'qom_victim', 'wrong-pass' );
+do_action( 'wp_login', 'qom_victim' );
+$auth_cleared = apply_filters( 'authenticate', null, 'qom_victim', 'good-pass' );
+$login_rl_ok  = ( $auth_blocked instanceof WP_Error && 'kojaqom_login_rate_limited' === $auth_blocked->get_error_code() )
+	&& ( null === $auth_cleared );
+
+// 4) Native Registration, Profile/Password Update & Cross-Table Mobile Uniqueness.
+$reg_short_pw = kojaqom_rest_auth_register(
+	new WP_REST_Request(
+		array(
+			'name'     => 'علی قمی',
+			'email'    => 'ali@qomtest.ir',
+			'password' => '12345',
+		)
+	)
+);
+$reg_ok_resp  = kojaqom_rest_auth_register(
+	new WP_REST_Request(
+		array(
+			'name'     => 'علی قمی',
+			'email'    => 'ali@qomtest.ir',
+			'password' => 'SecurePass#2026',
+			'mobile'   => '09120001122',
+		)
+	)
+);
+// Reset session to guest before verifying duplicate-email registration rejection.
+wp_set_current_user( 0 );
+$reg_dup_resp = kojaqom_rest_auth_register(
+	new WP_REST_Request(
+		array(
+			'name'     => 'کاربر تکراری',
+			'email'    => 'ali@qomtest.ir',
+			'password' => 'AnotherPass#2026',
+		)
+	)
+);
+$new_uid       = (int) ( $reg_ok_resp->data['user_id'] ?? 0 );
+$mob_unique_ok = ( $new_uid > 0 )
+	&& kojaqom_is_mobile_taken_by_other( '09120001122', 0 )
+	&& ! kojaqom_is_mobile_taken_by_other( '09120001122', $new_uid );
+wp_set_current_user( $new_uid );
+$prof_bad_pw   = kojaqom_rest_account_update_profile(
+	new WP_REST_Request(
+		array(
+			'display_name'     => 'علی محمدی',
+			'current_password' => 'WrongCurrentPass',
+			'new_password'     => 'NewStrongPass#99',
+		)
+	)
+);
+$prof_ok_resp  = kojaqom_rest_account_update_profile(
+	new WP_REST_Request(
+		array(
+			'display_name'     => 'علی محمدی',
+			'current_password' => 'SecurePass#2026',
+			'new_password'     => 'NewStrongPass#99',
+		)
+	)
+);
+wp_set_current_user( 0 );
+$auth_acct_ok = ( 400 === $reg_short_pw->status )
+	&& ( 201 === $reg_ok_resp->status )
+	&& ( 409 === $reg_dup_resp->status )
+	&& $mob_unique_ok
+	&& ( 403 === $prof_bad_pw->status )
+	&& ( 200 === $prof_ok_resp->status );
+
+// 5) CMS Obsolete Fields Cleanup & Portal Offer Update Endpoint Guard.
+$hdr_defs       = kojaqom_get_default_pages_content()['header'] ?? array();
+$offer_upd_resp = kojaqom_rest_portal_update_offer( new WP_REST_Request( array( 'id' => 1, 'title' => 'تخفیف' ) ) );
+$cms_clean_ok   = ! isset( $hdr_defs['btn_submit'], $hdr_defs['show_submit_btn'] )
+	&& isset( $hdr_defs['show_collections_nav'], $hdr_defs['nav_collections'] )
+	&& ( $offer_upd_resp instanceof WP_REST_Response && in_array( $offer_upd_resp->status, array( 401, 403 ), true ) );
+
 // Assertions.
 $checks = array(
 	'CPTs (4)'              => array( count( $GLOBALS['__wp']['cpts'] ), 4 ),
@@ -443,7 +700,7 @@ $checks = array(
 	'Roles (5)'             => array( count( $GLOBALS['__wp']['roles'] ), 5 ),
 	'Shortcodes (14)'       => array( count( $GLOBALS['__wp']['shortcodes'] ), 14 ),
 	'Auto-Pages (14)'       => array( count( $GLOBALS['__wp']['pages'] ), 14 ),
-	'REST Routes (30)'      => array( count( $GLOBALS['__wp']['rest'] ), 30 ),
+	'REST Routes (34)'      => array( count( $GLOBALS['__wp']['rest'] ), 34 ),
 	'Admin Menus (10)'      => array( count( $GLOBALS['__wp']['menus'] ), 10 ),
 	'SQL Tables (13)'       => array( substr_count( $GLOBALS['__wp']['db_sql'], 'CREATE TABLE' ), 13 ),
 	'Pages CMS Tabs (14)'   => array( count( kojaqom_get_pages_editor_schema() ), 14 ),
@@ -457,6 +714,11 @@ $checks = array(
 	'Violation Block & UX'  => array( $block_and_ux_ok ? 1 : 0, 1 ),
 	'User Violation Report' => array( $user_viol_ok ? 1 : 0, 1 ),
 	'Display Visibility'    => array( $display_vis_ok ? 1 : 0, 1 ),
+	'Guest Report Isolated' => array( $guest_report_iso_ok ? 1 : 0, 1 ),
+	'Unavail Place Guards'  => array( $unavail_guards_ok ? 1 : 0, 1 ),
+	'WP Login Rate Limit'   => array( $login_rl_ok ? 1 : 0, 1 ),
+	'Auth Register/Profile' => array( $auth_acct_ok ? 1 : 0, 1 ),
+	'CMS Clean & Offer API' => array( $cms_clean_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
 	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),
@@ -469,10 +731,10 @@ $checks = array(
 );
 
 $failed = 0;
-echo "=== KojaQom PHP Runtime Smoke Test (v2.7.0) ===\n";
+echo "=== KojaQom PHP Runtime Smoke Test (v2.8.0) ===\n";
 foreach ( $checks as $label => $pair ) {
 	$ok = $pair[0] === $pair[1];
-	echo sprintf( "[%s] %-19s actual=%d expected=%d\n", $ok ? 'PASS' : 'FAIL', $label, $pair[0], $pair[1] );
+	echo sprintf( "[%s] %-21s actual=%d expected=%d\n", $ok ? 'PASS' : 'FAIL', $label, $pair[0], $pair[1] );
 	if ( ! $ok ) {
 		++$failed;
 	}

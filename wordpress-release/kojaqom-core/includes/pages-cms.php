@@ -44,9 +44,7 @@ function kojaqom_get_default_pages_content(): array {
 			'nav_bookmarks'         => 'نشان‌شده‌ها',
 			'nav_account'           => 'حساب کاربری',
 			'btn_portal'            => 'پنل کسب‌وکار',
-			'btn_submit'            => '+ ثبت مکان',
 			'show_portal_btn'       => 1,
-			'show_submit_btn'       => 0,
 			'show_online_nav'       => 1,
 			'show_collections_nav'  => 1,
 			'show_offers_nav'       => 1,
@@ -413,7 +411,7 @@ function kojaqom_sanitize_pages_content( array $input ): array {
 
 	$color_fields    = array( 'primary_color', 'primary_dark_color', 'accent_color', 'bg_color', 'surface_color', 'text_color' );
 	$int_fields      = array( 'border_radius' );
-	$bool_fields     = array( 'show_portal_btn', 'show_submit_btn', 'show_online_nav', 'show_offers_nav', 'show_bookmarks_nav', 'show_account_nav' );
+	$bool_fields     = array( 'show_portal_btn', 'show_online_nav', 'show_collections_nav', 'show_offers_nav', 'show_bookmarks_nav', 'show_account_nav' );
 	$html_fields     = array( 'about_body' );
 	$textarea_fields = array(
 		'hero_subtitle',
@@ -526,6 +524,7 @@ function kojaqom_get_pages_editor_schema(): array {
 				'nav_home'           => array( 'عنوان لینک صفحه نخست', 'text' ),
 				'nav_places'            => array( 'عنوان لینک کاوش مکان‌ها', 'text' ),
 				'nav_online_businesses' => array( 'عنوان لینک کسب‌وکارهای آنلاین قم', 'text' ),
+				'nav_collections'       => array( 'عنوان لینک کالکشن‌ها و راهنماها', 'text' ),
 				'nav_map'               => array( 'عنوان لینک نقشه قم', 'text' ),
 				'nav_events'            => array( 'عنوان لینک رویدادها', 'text' ),
 				'nav_articles'          => array( 'عنوان لینک مجله شهری', 'text' ),
@@ -533,13 +532,12 @@ function kojaqom_get_pages_editor_schema(): array {
 				'nav_bookmarks'         => array( 'عنوان لینک نشان‌شده‌ها', 'text' ),
 				'nav_account'           => array( 'عنوان لینک حساب کاربری', 'text' ),
 				'btn_portal'            => array( 'متن دکمه پنل کسب‌وکار', 'text' ),
-				'btn_submit'            => array( 'متن دکمه ثبت مکان', 'text' ),
 				'show_portal_btn'       => array( 'نمایش دکمه پنل کسب‌وکار در سربرگ', 'checkbox' ),
-				'show_submit_btn'       => array( 'نمایش دکمه ثبت مکان در سربرگ', 'checkbox' ),
 				'show_online_nav'       => array( 'نمایش آیتم کسب‌وکارهای آنلاین در منو', 'checkbox' ),
+				'show_collections_nav'  => array( 'نمایش آیتم کالکشن‌ها در منو', 'checkbox' ),
 				'show_offers_nav'       => array( 'نمایش آیتم پیشنهاد ویژه در منو', 'checkbox' ),
-				'show_bookmarks_nav'    => array( 'نمایش آیتم نشان‌شده‌ها در منو', 'checkbox' ),
-				'show_account_nav'      => array( 'نمایش آیتم حساب کاربری در منو', 'checkbox' ),
+				'show_bookmarks_nav'    => array( 'نمایش آیکون نشان‌شده‌ها در سربرگ', 'checkbox' ),
+				'show_account_nav'      => array( 'نمایش دکمه حساب کاربری در سربرگ', 'checkbox' ),
 			),
 		),
 		'footer'            => array(
@@ -907,7 +905,7 @@ add_action(
 
 			// Ensure unchecked checkboxes in header tab are saved as 0.
 			if ( 'header' === $tab ) {
-				foreach ( array( 'show_portal_btn', 'show_submit_btn', 'show_online_nav', 'show_offers_nav', 'show_bookmarks_nav', 'show_account_nav' ) as $cb ) {
+				foreach ( array( 'show_portal_btn', 'show_online_nav', 'show_collections_nav', 'show_offers_nav', 'show_bookmarks_nav', 'show_account_nav' ) as $cb ) {
 					if ( ! isset( $raw_tab[ $cb ] ) ) {
 						$raw_tab[ $cb ] = 0;
 					}

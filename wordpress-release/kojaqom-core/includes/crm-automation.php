@@ -179,6 +179,25 @@ function kojaqom_run_daily_crm_maintenance(): void {
 		)
 	);
 
+	// 5b. Prune expired KojaQom rate-limit, dedup, OTP & login-lockout transients from wp_options (keeps cPanel DB lean).
+	if ( ! empty( $wpdb->options ) ) {
+		$now_ts = time();
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE a, b FROM {$wpdb->options} a
+				 INNER JOIN {$wpdb->options} b ON b.option_name = REPLACE(a.option_name, '_transient_timeout_', '_transient_')
+				 WHERE (a.option_name LIKE '_transient_timeout_kq_rl_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_trk_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_offcp_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_lfail_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_otp_%%'
+				    OR a.option_name LIKE '_transient_timeout_kq_mobv_%%')
+				   AND CAST(a.option_value AS UNSIGNED) < %d",
+				$now_ts
+			)
+		);
+	}
+
 	// 6. Notify external CRM if configured.
 	if ( ! empty( $expired_place_ids ) || ! empty( $expired_owners ) ) {
 		kojaqom_crm_dispatch_webhook(

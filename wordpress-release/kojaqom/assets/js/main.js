@@ -514,6 +514,10 @@
   }, { reloadAfter: true });
   bindRestForm('[data-kq-portal-branch]', 'portal/branches', { reloadAfter: true });
   bindRestForm('[data-kq-portal-offer]', 'portal/offers', { reloadAfter: true });
+  bindRestForm('[data-kq-edit-offer-form]', function (form) {
+    return 'portal/offers/' + encodeURIComponent(form.getAttribute('data-kq-edit-offer-form')) + '/update';
+  }, { keepValues: true, reloadAfter: true });
+  bindRestForm('[data-kq-account-profile-form]', 'account/profile', { keepValues: true });
   bindRestForm('[data-kq-edit-branch-form]', function (form) {
     return 'portal/branches/' + encodeURIComponent(form.getAttribute('data-kq-edit-branch-form')) + '/update';
   }, { keepValues: true, reloadAfter: true });
@@ -644,6 +648,35 @@
 
   // 8b2. Business Portal Gallery Delete & Branch Delete actions.
   document.addEventListener('click', async function (e) {
+    const delFeatBtn = e.target.closest('[data-kq-delete-featured-media]');
+    if (delFeatBtn) {
+      e.preventDefault();
+      const placeId = delFeatBtn.getAttribute('data-kq-delete-featured-media');
+      if (!placeId) return;
+      if (!delFeatBtn.hasAttribute('data-kq-confirmed')) {
+        delFeatBtn.setAttribute('data-kq-confirmed', '1');
+        delFeatBtn.textContent = 'تایید حذف شاخص؟';
+        setTimeout(function () {
+          if (delFeatBtn.isConnected) {
+            delFeatBtn.removeAttribute('data-kq-confirmed');
+            delFeatBtn.textContent = 'حذف تصویر شاخص';
+          }
+        }, 4000);
+        return;
+      }
+      delFeatBtn.disabled = true;
+      try {
+        await apiPost('portal/places/' + encodeURIComponent(placeId) + '/media/delete', { target: 'featured' });
+        const wrap = delFeatBtn.closest('[data-kq-featured-wrap]');
+        if (wrap) wrap.remove();
+      } catch (err) {
+        delFeatBtn.disabled = false;
+        delFeatBtn.removeAttribute('data-kq-confirmed');
+        delFeatBtn.textContent = 'حذف تصویر شاخص';
+      }
+      return;
+    }
+
     const delMediaBtn = e.target.closest('[data-kq-delete-media]');
     if (delMediaBtn) {
       e.preventDefault();
@@ -831,6 +864,95 @@
         if (statusEl) statusEl.textContent = err.message || 'کد واردشده نامعتبر است.';
       }
     });
+  });
+
+  // 8c2. Citizen Auth Tabs (Login <-> Native Registration) + Native Registration Form + Verified Mobile Box.
+  document.querySelectorAll('[data-kq-auth-tabs]').forEach(function (wrap) {
+    const tabs = wrap.querySelectorAll('[data-kq-auth-tab]');
+    const panels = wrap.querySelectorAll('[data-kq-auth-panel]');
+    tabs.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const target = btn.getAttribute('data-kq-auth-tab');
+        tabs.forEach(function (t) {
+          const active = t.getAttribute('data-kq-auth-tab') === target;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        panels.forEach(function (p) {
+          p.hidden = p.getAttribute('data-kq-auth-panel') !== target;
+        });
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-kq-register-form]').forEach(function (form) {
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const statusEl = form.querySelector('[data-kq-form-status]');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      const fd = new FormData(form);
+      const payload = {};
+      fd.forEach(function (val, key) { payload[key] = val; });
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusEl) statusEl.textContent = 'در حال ایجاد حساب کاربری...';
+      try {
+        const res = await apiPost('auth/register', payload);
+        if (statusEl) statusEl.textContent = res.message || 'حساب کاربری ایجاد شد.';
+        window.location.href = (res && res.redirect) ? res.redirect : window.location.href;
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message || 'خطا در ثبت‌نام. لطفاً اطلاعات را بررسی کنید.';
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-kq-account-mobile-box]').forEach(function (box) {
+    const sendForm = box.querySelector('[data-kq-mobile-send-form]');
+    const confirmForm = box.querySelector('[data-kq-mobile-confirm-form]');
+    const statusEl = box.querySelector('[data-kq-mobile-status]');
+    const smsReady = box.getAttribute('data-sms-ready') === '1';
+    if (!sendForm) return;
+
+    sendForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const phoneInput = sendForm.querySelector('input[name="phone"]');
+      const phone = phoneInput ? phoneInput.value.trim() : '';
+      if (!phone) return;
+      if (statusEl) statusEl.textContent = smsReady ? 'در حال ارسال کد تایید...' : 'در حال ذخیره شماره...';
+      try {
+        const res = await apiPost('account/mobile-verify', { action: smsReady ? 'send' : 'save', phone: phone });
+        if (statusEl) statusEl.textContent = res.message || 'انجام شد.';
+        if (res && res.needs_otp && confirmForm) {
+          const cfPhone = confirmForm.querySelector('input[name="phone"]');
+          if (cfPhone) cfPhone.value = phone;
+          confirmForm.hidden = false;
+          const codeEl = confirmForm.querySelector('input[name="code"]');
+          if (codeEl) codeEl.focus();
+        }
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err.message || 'خطا در ثبت شماره موبایل.';
+      }
+    });
+
+    if (confirmForm) {
+      confirmForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const cfPhone = confirmForm.querySelector('input[name="phone"]');
+        const codeEl = confirmForm.querySelector('input[name="code"]');
+        const phone = cfPhone ? cfPhone.value.trim() : '';
+        const code = codeEl ? codeEl.value.trim() : '';
+        if (!phone || !code) return;
+        if (statusEl) statusEl.textContent = 'در حال بررسی کد تایید...';
+        try {
+          const res = await apiPost('account/mobile-verify', { action: 'confirm', phone: phone, code: code });
+          if (statusEl) statusEl.textContent = res.message || 'شماره موبایل تایید و ثبت شد.';
+          confirmForm.hidden = true;
+          confirmForm.reset();
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message || 'کد تایید نامعتبر است.';
+        }
+      });
+    }
   });
 
   // 9. Place Gallery Lightbox Modal & Escape Key Handler.

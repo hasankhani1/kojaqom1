@@ -1319,6 +1319,20 @@ add_action(
 							array( '%d', '%s', '%s', '%s', '%s' )
 						);
 						$wpdb->update( $t['tickets'], array( 'place_id' => $place_id, 'status' => 'answered', 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $tid ), array( '%d', '%s', '%s' ), array( '%d' ) );
+						if ( ! empty( $tk_row->owner_id ) && function_exists( 'kojaqom_notify_ticket_event' ) ) {
+							$tk_owner = $wpdb->get_row( $wpdb->prepare( "SELECT email, phone FROM {$t['owners']} WHERE id = %d", (int) $tk_row->owner_id ) );
+							if ( $tk_owner && ( ! empty( $tk_owner->email ) || ! empty( $tk_owner->phone ) ) ) {
+								kojaqom_notify_ticket_event(
+									$tid,
+									(string) $tk_row->subject,
+									$reply_msg,
+									(string) ( $tk_owner->email ?? '' ),
+									false,
+									(int) $tk_row->owner_id,
+									(string) ( $tk_owner->phone ?? '' )
+								);
+							}
+						}
 						set_transient( 'kojaqom_admin_notice', $reply_msg, 30 );
 					} else {
 						set_transient( 'kojaqom_admin_notice', 'هیچ پیوند معتبری از مطالب منتشرشده وبلاگ/مجله همین سایت در متن تیکت شناسایی نشد. می‌توانید مطالب را دستی از صفحه ویرایش مکان متصل کنید.', 30 );
@@ -2236,12 +2250,28 @@ function kojaqom_admin_render_owners(): void {
 			</form>
 		</div>
 
+		<?php
+		$temp_hidden_cnt = (int) $wpdb->get_var(
+			"SELECT COUNT(DISTINCT pm.post_id) FROM {$wpdb->postmeta} pm
+			 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			 WHERE p.post_type = 'kojaqom_place' AND p.post_status IN ('publish','pending','draft')
+			   AND pm.meta_key = '_kojaqom_visibility_status' AND pm.meta_value = 'temp_hidden'"
+		);
+		$page_blocked_cnt = (int) $wpdb->get_var(
+			"SELECT COUNT(DISTINCT pm.post_id) FROM {$wpdb->postmeta} pm
+			 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			 WHERE p.post_type = 'kojaqom_place' AND p.post_status IN ('publish','pending','draft')
+			   AND pm.meta_key = '_kojaqom_visibility_status' AND pm.meta_value = 'page_blocked'"
+		);
+		?>
 		<form method="get" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0;">
 			<input type="hidden" name="page" value="kojaqom-crm-owners" />
 			<input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="جستجوی مالک، برند یا شماره تلفن..." class="regular-text" />
 			<button type="submit" class="button">جستجو</button>
 			<a class="button <?php echo ! $only_blocked ? 'button-primary' : ''; ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-owners' ) ); ?>">همه مالکان</a>
 			<a class="button <?php echo $only_blocked ? 'button-primary' : ''; ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-owners&blocked=1' ) ); ?>" style="<?php echo $blocked_cnt > 0 && ! $only_blocked ? 'color:#b91c1c;border-color:#fca5a5;' : ''; ?>">کسب‌وکارهای مسدودشده (<?php echo esc_html( number_format_i18n( $blocked_cnt ) ); ?>)</a>
+			<a class="button" href="<?php echo esc_url( admin_url( 'edit.php?post_type=kojaqom_place&kq_vis_filter=temp_hidden' ) ); ?>" style="<?php echo $temp_hidden_cnt > 0 ? 'color:#b45309;border-color:#fcd34d;' : ''; ?>">👁 صفحات مخفی موقت (<?php echo esc_html( number_format_i18n( $temp_hidden_cnt ) ); ?>)</a>
+			<a class="button" href="<?php echo esc_url( admin_url( 'edit.php?post_type=kojaqom_place&kq_vis_filter=page_blocked' ) ); ?>" style="<?php echo $page_blocked_cnt > 0 ? 'color:#991b1b;border-color:#fca5a5;' : ''; ?>">⛔ صفحات نمایشی مسدود (<?php echo esc_html( number_format_i18n( $page_blocked_cnt ) ); ?>)</a>
 			<span style="margin-right:auto;color:#64748b;">مجموع: <?php echo esc_html( number_format_i18n( $total ) ); ?> مالک</span>
 		</form>
 
@@ -3344,6 +3374,9 @@ function kojaqom_admin_render_settings(): void {
 	<div class="wrap">
 		<h1>چیدمان صفحه نخست، درگاه‌های پرداخت، سامانه پیامکی و تنظیمات</h1>
 		<?php kojaqom_admin_show_notice(); ?>
+		<?php if ( ! function_exists( 'openssl_encrypt' ) ) : ?>
+			<div class="notice notice-warning"><p><strong>هشدار امنیتی هاست:</strong> افزونه PHP <code>openssl</code> روی این سرور فعال نیست؛ در نتیجه کلیدهای درگاه پرداخت، پیامک و وب‌هوک نمی‌توانند به‌صورت رمزنگاری‌شده (AES-256-GCM) ذخیره شوند. توصیه می‌شود افزونه OpenSSL را در cPanel فعال کنید یا کلیدهای حساس را در فایل <code>wp-config.php</code> تعریف نمایید.</p></div>
+		<?php endif; ?>
 
 		<div class="card" style="max-width:860px;margin-bottom:20px;">
 			<h2>نصب تک‌کلیکی داده‌های نمونه شهر قم</h2>

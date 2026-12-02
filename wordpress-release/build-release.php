@@ -1,20 +1,20 @@
 <?php
 /**
- * KojaQom PHP Release Builder & Verifier (v2.3.0).
+ * KojaQom PHP Release Builder & Verifier (v2.8.0).
  *
  * 1) Syntax-checks EVERY PHP file across `kojaqom/`, `kojaqom-core/`, and `tests/` with `php -l`.
  * 2) Runs `tests/smoke-test.php` to verify full WordPress runtime registration.
  * 3) Verifies local self-hosted Vazirmatn `.woff2` fonts & local Leaflet 1.9.4 assets.
  * 4) Generates lightweight 1200x900 WordPress `kojaqom/screenshot.jpg` via PHP GD.
  * 5) Builds clean, single-bundled installable ZIP archives in `public/releases/`:
- *    - kojaqom-theme-v2.3.0.zip
- *    - kojaqom-core-v2.3.0.zip
- *    - kojaqom-wordpress-release-v2.3.0.zip (contains installable ZIPs + Persian install guide — zero duplication)
+ *    - kojaqom-theme-v2.8.0.zip
+ *    - kojaqom-core-v2.8.0.zip
+ *    - kojaqom-wordpress-release-v2.8.0.zip (contains installable ZIPs + Persian install guide — zero duplication)
  */
 
 declare(strict_types=1);
 
-$version     = '2.3.0';
+$version     = '2.8.0';
 $releaseRoot = __DIR__;
 $projectRoot = dirname( $releaseRoot );
 $themeDir    = $releaseRoot . '/kojaqom';

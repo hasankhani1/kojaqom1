@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       KojaQom Core | هسته و CRM کجاقم
  * Plugin URI:        https://kojaqom.ir
- * Description:       افزونه جامع هسته، پایگاه‌داده اختصاصی (۱۱ جدول SQL)، انواع پست سفارشی، نقشه هوشمند، پرتال صاحبان کسب‌وکار، درگاه پرداخت (زرین‌پال/زیبال)، سامانه پیامکی (ملی‌پیامک/کاوه‌نگار)، سطوح دسترسی و CRM یکپارچه پلتفرم گردشگری و کشف شهر قم (کجاقم).
- * Version:           2.3.0
+ * Description:       افزونه جامع هسته، پایگاه‌داده اختصاصی (۱۳ جدول SQL)، انواع پست سفارشی، نقشه هوشمند و آفلاین استان قم، پرتال صاحبان کسب‌وکار، تخفیف‌های زمان‌دار، تیک آبی/طلایی، درگاه پرداخت (زرین‌پال/زیبال)، سامانه پیامکی (ملی‌پیامک/کاوه‌نگار)، سطوح دسترسی و CRM یکپارچه پلتفرم گردشگری و کشف شهر قم (کجاقم).
+ * Version:           2.8.0
  * Requires at least: 6.4
  * Requires PHP:      8.1
  * Author:            KojaQom Engineering Team
@@ -17,8 +17,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'KOJAQOM_CORE_VERSION', '2.3.0' );
-define( 'KOJAQOM_CORE_DB_VERSION', '2.7.0' );
+define( 'KOJAQOM_CORE_VERSION', '2.8.0' );
+define( 'KOJAQOM_CORE_DB_VERSION', '2.8.0' );
 define( 'KOJAQOM_CORE_FILE', __FILE__ );
 define( 'KOJAQOM_CORE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'KOJAQOM_CORE_URL', plugin_dir_url( __FILE__ ) );
@@ -1674,6 +1674,115 @@ function kojaqom_get_violation_report_reasons(): array {
 		'other_violation'  => 'سایر موارد تخلف',
 	);
 }
+
+/**
+ * Check whether an already-normalized Iranian mobile number is claimed by any other user
+ * across BOTH `kojaqom_owners.phone` and `usermeta.kojaqom_mobile`.
+ */
+function kojaqom_is_mobile_taken_by_other( string $norm_mobile, int $exclude_wp_user_id = 0 ): bool {
+	if ( '' === $norm_mobile ) {
+		return false;
+	}
+	global $wpdb;
+	if ( isset( $wpdb ) && is_object( $wpdb ) && function_exists( 'kojaqom_get_tables' ) ) {
+		$t      = kojaqom_get_tables();
+		$owners = $wpdb->get_results( "SELECT wp_user_id, phone FROM {$t['owners']} WHERE phone <> ''" );
+		foreach ( (array) $owners as $o ) {
+			$o_norm = function_exists( 'kojaqom_normalize_iran_mobile' ) ? kojaqom_normalize_iran_mobile( (string) $o->phone ) : '';
+			if ( '' !== $o_norm && $o_norm === $norm_mobile ) {
+				$o_uid = (int) ( $o->wp_user_id ?? 0 );
+				if ( $exclude_wp_user_id <= 0 || $o_uid !== $exclude_wp_user_id ) {
+					return true;
+				}
+			}
+		}
+	}
+
+	if ( function_exists( 'get_users' ) ) {
+		$existing = get_users(
+			array(
+				'meta_key'   => 'kojaqom_mobile',
+				'meta_value' => $norm_mobile,
+				'exclude'    => $exclude_wp_user_id > 0 ? array( $exclude_wp_user_id ) : array(),
+				'number'     => 1,
+				'fields'     => 'ID',
+			)
+		);
+		if ( ! empty( $existing ) ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Helper: Build a deterministic transient key for WordPress standard password login rate limiting.
+ */
+function kojaqom_login_fail_key( string $username ): string {
+	$ip   = function_exists( 'kojaqom_get_client_ip' ) ? kojaqom_get_client_ip() : ( isset( $_SERVER['REMOTE_ADDR'] ) ? (string) $_SERVER['REMOTE_ADDR'] : 'unknown' );
+	$norm = strtolower( trim( $username ) );
+	return 'kq_lfail_' . md5( $ip . '|' . $norm );
+}
+
+/**
+ * Rate-limit standard WordPress password logins (blocks 15 minutes after 8 consecutive failed attempts per IP+username).
+ */
+add_filter(
+	'authenticate',
+	static function ( $user, string $username, string $password ) {
+		if ( '' === trim( $username ) || '' === $password ) {
+			return $user;
+		}
+		$key   = kojaqom_login_fail_key( $username );
+		$fails = (int) get_transient( $key );
+		if ( $fails >= 8 ) {
+			if ( class_exists( 'WP_Error' ) ) {
+				return new WP_Error(
+					'kojaqom_login_rate_limited',
+					'تعداد تلاش‌های ناموفق ورود بیش از حد مجاز است. لطفاً ۱۵ دقیقه دیگر مجدداً تلاش کنید.'
+				);
+			}
+		}
+		return $user;
+	},
+	30,
+	3
+);
+
+add_action(
+	'wp_login_failed',
+	static function ( string $username ): void {
+		if ( '' === trim( $username ) ) {
+			return;
+		}
+		$key   = kojaqom_login_fail_key( $username );
+		$fails = (int) get_transient( $key ) + 1;
+		set_transient( $key, $fails, 15 * MINUTE_IN_SECONDS );
+		if ( 8 === $fails && function_exists( 'kojaqom_log_system_event' ) ) {
+			kojaqom_log_system_event(
+				array(
+					'log_type'  => 'audit',
+					'event_key' => 'auth.login_rate_limited',
+					'status'    => 'failed',
+					'recipient' => mb_substr( sanitize_text_field( $username ), 0, 120 ),
+					'summary'   => 'قفل موقت ۱۵ دقیقه‌ای ورود به دلیل ۸ تلاش ناموفق متوالی.',
+				)
+			);
+		}
+	}
+);
+
+add_action(
+	'wp_login',
+	static function ( string $user_login ): void {
+		if ( '' !== trim( $user_login ) ) {
+			delete_transient( kojaqom_login_fail_key( $user_login ) );
+		}
+	},
+	10,
+	1
+);
 
 /**
  * Ensure DB tables are upgraded if version changed.

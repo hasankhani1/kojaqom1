@@ -180,9 +180,15 @@ add_action(
 			if ( $is_place_qry ) {
 				$blocked_ids = kojaqom_get_hidden_or_blocked_place_ids();
 				if ( ! empty( $blocked_ids ) ) {
-					$existing_not_in = $query->get( 'post__not_in' );
-					$existing_not_in = is_array( $existing_not_in ) ? array_map( 'intval', $existing_not_in ) : array();
-					$query->set( 'post__not_in', array_values( array_unique( array_merge( $existing_not_in, $blocked_ids ) ) ) );
+					$existing_in = $query->get( 'post__in' );
+					if ( is_array( $existing_in ) && ! empty( $existing_in ) ) {
+						$filtered_in = array_values( array_diff( array_map( 'intval', $existing_in ), $blocked_ids ) );
+						$query->set( 'post__in', ! empty( $filtered_in ) ? $filtered_in : array( 0 ) );
+					} else {
+						$existing_not_in = $query->get( 'post__not_in' );
+						$existing_not_in = is_array( $existing_not_in ) ? array_map( 'intval', $existing_not_in ) : array();
+						$query->set( 'post__not_in', array_values( array_unique( array_merge( $existing_not_in, $blocked_ids ) ) ) );
+					}
 				}
 			}
 		}
@@ -319,6 +325,46 @@ add_action(
 			);
 		}
 
+		$hidden_for_filters = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
+		$constrained_ids    = null;
+
+		if ( ! empty( $_GET['has_offer'] ) && function_exists( 'kojaqom_get_tables' ) ) {
+			global $wpdb;
+			$t_off     = kojaqom_get_tables();
+			$offer_ids = array_map(
+				'intval',
+				(array) $wpdb->get_col(
+					$wpdb->prepare(
+						"SELECT DISTINCT place_id FROM {$t_off['offers']} WHERE status = 'active' AND (starts_at IS NULL OR starts_at <= %s) AND expires_at >= %s",
+						current_time( 'mysql' ),
+						current_time( 'mysql' )
+					)
+				)
+			);
+			$offer_ids       = array_values( array_diff( $offer_ids, $hidden_for_filters ) );
+			$constrained_ids = null === $constrained_ids ? $offer_ids : array_values( array_intersect( $constrained_ids, $offer_ids ) );
+		}
+
+		if ( ! empty( $_GET['verified'] ) && function_exists( 'kojaqom_get_tables' ) ) {
+			global $wpdb;
+			$t_own     = kojaqom_get_tables();
+			$v_own_ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT id FROM {$t_own['owners']} WHERE verified = 1 AND is_blocked = 0" ) );
+			$v_pids    = array_map(
+				'intval',
+				(array) $wpdb->get_col(
+					"SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_kojaqom_blue_tick' AND meta_value = '1'"
+				)
+			);
+			if ( ! empty( $v_own_ids ) ) {
+				$in_own = implode( ',', $v_own_ids );
+				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$own_pids = array_map( 'intval', (array) $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_kojaqom_owner_id' AND CAST(meta_value AS UNSIGNED) IN ({$in_own})" ) );
+				$v_pids   = array_values( array_unique( array_merge( $v_pids, $own_pids ) ) );
+			}
+			$v_pids          = array_values( array_diff( $v_pids, $hidden_for_filters ) );
+			$constrained_ids = null === $constrained_ids ? $v_pids : array_values( array_intersect( $constrained_ids, $v_pids ) );
+		}
+
 		if ( ! empty( $_GET['open_now'] ) && function_exists( 'kojaqom_core_is_place_open_now' ) ) {
 			$open_tax_query = $tax_query;
 			if ( $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) ) ) {
@@ -343,6 +389,7 @@ add_action(
 				'no_found_rows'          => true,
 				'update_post_term_cache' => false,
 				'update_post_meta_cache' => true,
+				'post__not_in'           => $hidden_for_filters,
 			);
 			if ( ! empty( $open_tax_query ) ) {
 				$open_args['tax_query'] = $open_tax_query;
@@ -354,15 +401,21 @@ add_action(
 			$all_ids  = get_posts( $open_args );
 			$open_ids = array();
 			foreach ( $all_ids as $cand_id ) {
-				if ( kojaqom_core_is_place_open_now( (int) $cand_id ) ) {
-					$open_ids[] = (int) $cand_id;
+				$cid = (int) $cand_id;
+				if ( ! in_array( $cid, $hidden_for_filters, true ) && kojaqom_core_is_place_open_now( $cid ) ) {
+					$open_ids[] = $cid;
 				}
 			}
+			$constrained_ids = null === $constrained_ids ? $open_ids : array_values( array_intersect( $constrained_ids, $open_ids ) );
+		}
+
+		if ( is_array( $constrained_ids ) ) {
 			$existing_in = (array) $query->get( 'post__in' );
 			if ( ! empty( $existing_in ) ) {
-				$open_ids = array_values( array_intersect( array_map( 'intval', $existing_in ), $open_ids ) );
+				$constrained_ids = array_values( array_intersect( array_map( 'intval', $existing_in ), $constrained_ids ) );
 			}
-			$query->set( 'post__in', ! empty( $open_ids ) ? $open_ids : array( 0 ) );
+			$constrained_ids = array_values( array_diff( $constrained_ids, $hidden_for_filters ) );
+			$query->set( 'post__in', ! empty( $constrained_ids ) ? $constrained_ids : array( 0 ) );
 		}
 
 		if ( ! empty( $tax_query ) ) {
@@ -567,5 +620,58 @@ add_action(
 		}
 		wp_safe_redirect( admin_url( 'edit.php?post_type=kojaqom_place' ) );
 		exit;
+	}
+);
+
+/**
+ * Add an admin visibility filter dropdown on the Places list table (`edit.php?post_type=kojaqom_place`).
+ */
+add_action(
+	'restrict_manage_posts',
+	static function ( string $post_type ): void {
+		if ( 'kojaqom_place' !== $post_type ) {
+			return;
+		}
+		$cur = isset( $_GET['kq_vis_filter'] ) ? sanitize_key( wp_unslash( $_GET['kq_vis_filter'] ) ) : '';
+		?>
+		<select name="kq_vis_filter">
+			<option value=""><?php echo esc_html( 'همه وضعیت‌های نمایش عمومی' ); ?></option>
+			<option value="public" <?php selected( $cur, 'public' ); ?>>عمومی و فعال</option>
+			<option value="temp_hidden" <?php selected( $cur, 'temp_hidden' ); ?>>👁 مخفی موقت</option>
+			<option value="page_blocked" <?php selected( $cur, 'page_blocked' ); ?>>⛔ صفحه نمایشی مسدود</option>
+			<option value="violation_blocked" <?php selected( $cur, 'violation_blocked' ); ?>>🚫 مسدودی تخلف (بلاک کامل)</option>
+		</select>
+		<?php
+	}
+);
+
+add_action(
+	'pre_get_posts',
+	static function ( WP_Query $query ): void {
+		if ( ! is_admin() || ! $query->is_main_query() || 'kojaqom_place' !== $query->get( 'post_type' ) ) {
+			return;
+		}
+		$vis_filter = isset( $_GET['kq_vis_filter'] ) ? sanitize_key( wp_unslash( $_GET['kq_vis_filter'] ) ) : '';
+		if ( '' === $vis_filter ) {
+			return;
+		}
+		if ( 'violation_blocked' === $vis_filter && function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
+			$blk = kojaqom_get_blocked_place_ids();
+			$query->set( 'post__in', ! empty( $blk ) ? $blk : array( 0 ) );
+			return;
+		}
+		if ( in_array( $vis_filter, array( 'temp_hidden', 'page_blocked' ), true ) ) {
+			$mq   = (array) $query->get( 'meta_query' );
+			$mq[] = array(
+				'key'   => '_kojaqom_visibility_status',
+				'value' => $vis_filter,
+			);
+			$query->set( 'meta_query', $mq );
+		} elseif ( 'public' === $vis_filter ) {
+			$hidden = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
+			if ( ! empty( $hidden ) ) {
+				$query->set( 'post__not_in', $hidden );
+			}
+		}
 	}
 );

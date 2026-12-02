@@ -148,8 +148,6 @@ while ( have_posts() ) :
 			<img class="kq-place-cover" src="<?php echo esc_url( kojaqom_get_card_image( $pid ) ); ?>" alt="<?php the_title_attribute(); ?>" />
 			<div class="kq-place-hero-info">
 				<div class="kq-badges">
-					<?php if ( ! empty( $place_ticks['blue'] ) ) : ?><span class="kq-badge kq-badge-blue">✓ کسب‌وکار تاییدشده</span><?php endif; ?>
-					<?php if ( ! empty( $place_ticks['gold'] ) ) : ?><span class="kq-badge kq-badge-gold">★ نشان طلایی ویژه</span><?php endif; ?>
 					<?php if ( $is_promo ) : ?><span class="kq-badge kq-badge-amber"><?php echo esc_html( kojaqom_ui( 'place_detail', 'vip_badge', 'جایگاه ویژه VIP' ) ); ?></span><?php endif; ?>
 					<?php if ( $is_online ) : ?><span class="kq-badge kq-badge-indigo"><?php echo esc_html( kojaqom_ui( 'explore', 'type_online', 'کسب‌وکار آنلاین قم' ) ); ?></span><?php endif; ?>
 					<?php if ( '' !== $delivery_scope && function_exists( 'kojaqom_label' ) ) : ?><span class="kq-badge"><?php echo esc_html( kojaqom_label( 'delivery_scope', $delivery_scope ) ); ?></span><?php endif; ?>
@@ -197,16 +195,17 @@ while ( have_posts() ) :
 					<button type="button" class="kq-btn kq-btn-outline" data-kq-share-btn data-share-title="<?php the_title_attribute(); ?>" data-share-url="<?php echo esc_url( get_permalink( $pid ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'share_btn', 'اشتراک‌گذاری' ) ); ?></button>
 				</div>
 				<div class="kq-action-row kq-action-row-secondary">
-					<button type="button" class="kq-btn kq-btn-outline" data-kq-open-report><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_btn', 'گزارش خطا / اصلاح' ) ); ?></button>
-					<?php if ( ! $is_blocked_pl ) :
+					<?php if ( ! $is_blocked_pl && 'public' === $vis_status ) : ?>
+						<button type="button" class="kq-btn kq-btn-outline" data-kq-open-report title="ارسال پیشنهاد اصلاح شماره تماس، آدرس یا ساعات کاری"><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_btn', 'اصلاح اطلاعات (آدرس/تلفن)' ) ); ?></button>
+						<?php
 						$violation_ticket_base = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'user_tickets', 'user-tickets' ) : home_url( '/user-tickets/' );
 						$violation_ticket_url  = add_query_arg( 'report_place', $pid, $violation_ticket_base );
 						?>
-						<a class="kq-btn kq-btn-danger-outline" data-kq-report-violation-btn href="<?php echo esc_url( $violation_ticket_url ); ?>">⚠ <?php echo esc_html( kojaqom_ui( 'place_detail', 'violation_report_btn', 'گزارش تخلف کسب‌وکار' ) ); ?></a>
+						<a class="kq-btn kq-btn-danger-outline" data-kq-report-violation-btn href="<?php echo esc_url( $violation_ticket_url ); ?>" title="ثبت گزارش تخلف رسمی کسب‌وکار (نیازمند ورود به حساب کاربری)">⚠ <?php echo esc_html( kojaqom_ui( 'place_detail', 'violation_report_btn', 'گزارش تخلف کسب‌وکار' ) ); ?></a>
 					<?php endif; ?>
 					<?php if ( $owner_id > 0 && $owner_verified && function_exists( 'kojaqom_get_page_url' ) ) : ?>
 						<a class="kq-btn kq-btn-outline" href="<?php echo esc_url( add_query_arg( 'owner_id', $owner_id, kojaqom_get_page_url( 'brands', 'brands' ) ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'brand_profile_btn', 'صفحه رسمی برند' ) ); ?></a>
-					<?php elseif ( 0 === $owner_id ) : ?>
+					<?php elseif ( 0 === $owner_id && ! $is_blocked_pl && 'public' === $vis_status ) : ?>
 						<button type="button" class="kq-btn kq-btn-outline" data-kq-open-claim><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_btn', 'ثبت مالکیت این کسب‌وکار' ) ); ?></button>
 					<?php endif; ?>
 				</div>
@@ -224,8 +223,12 @@ while ( have_posts() ) :
 							<?php endif; ?>
 						</div>
 						<div class="kq-place-offers-list">
-							<?php foreach ( $place_offers as $poff ) :
-								$poff_exp = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $poff->expires_at ) : substr( (string) $poff->expires_at, 0, 10 );
+							<?php
+							$poff_now_ts = current_time( 'timestamp' );
+							foreach ( $place_offers as $poff ) :
+								$poff_exp    = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $poff->expires_at ) : substr( (string) $poff->expires_at, 0, 10 );
+								$poff_exp_ts = strtotime( (string) $poff->expires_at );
+								$poff_soon   = $poff_exp_ts && ( $poff_exp_ts - $poff_now_ts ) <= 2 * DAY_IN_SECONDS;
 								?>
 								<div class="kq-offer-inline-item">
 									<div>
@@ -233,6 +236,9 @@ while ( have_posts() ) :
 											<span class="kq-badge kq-badge-rose"><?php echo esc_html( (string) $poff->discount_label ); ?></span>
 											<?php if ( function_exists( 'kojaqom_label' ) ) : ?>
 												<span class="kq-badge"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $poff->offer_scope ) ); ?></span>
+											<?php endif; ?>
+											<?php if ( $poff_soon ) : ?>
+												<span class="kq-badge kq-badge-amber">⏳ رو به اتمام</span>
 											<?php endif; ?>
 											<span class="kq-muted" style="font-size:0.8rem;">اعتبار تا <?php echo esc_html( $poff_exp ); ?></span>
 										</div>
@@ -409,15 +415,19 @@ while ( have_posts() ) :
 					</div>
 				<?php endif; ?>
 
-				<?php if ( $website || $instagram || $telegram || $whatsapp || $eitaa ) : ?>
+				<?php
+				// For online businesses, website/instagram/eitaa/telegram are already primary hero buttons; only show sidebar social box when WhatsApp is set (or for physical places).
+				$show_sidebar_socials = $is_online ? ( '' !== trim( $whatsapp ) ) : ( $website || $instagram || $telegram || $whatsapp || $eitaa );
+				if ( $show_sidebar_socials ) :
+					?>
 					<div class="kq-card">
-						<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'socials_heading', 'راه‌های ارتباطی آنلاین' ) ); ?></h3>
+						<h3><?php echo esc_html( $is_online ? 'ارتباط مستقیم واتساپ' : kojaqom_ui( 'place_detail', 'socials_heading', 'راه‌های ارتباطی آنلاین' ) ); ?></h3>
 						<div class="kq-socials">
-							<?php if ( $website ) : ?><a href="<?php echo esc_url( $website ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">وب‌سایت رسمی</a><?php endif; ?>
-							<?php if ( $instagram ) : ?><a href="<?php echo esc_url( 'https://instagram.com/' . ltrim( $instagram, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_instagram_label', 'اینستاگرام' ) ); ?></a><?php endif; ?>
-							<?php if ( $telegram ) : ?><a href="<?php echo esc_url( 'https://t.me/' . ltrim( $telegram, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_telegram_label', 'تلگرام' ) ); ?></a><?php endif; ?>
+							<?php if ( ! $is_online && $website ) : ?><a href="<?php echo esc_url( $website ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">وب‌سایت رسمی</a><?php endif; ?>
+							<?php if ( ! $is_online && $instagram ) : ?><a href="<?php echo esc_url( 'https://instagram.com/' . ltrim( $instagram, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_instagram_label', 'اینستاگرام' ) ); ?></a><?php endif; ?>
+							<?php if ( ! $is_online && $telegram ) : ?><a href="<?php echo esc_url( 'https://t.me/' . ltrim( $telegram, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_telegram_label', 'تلگرام' ) ); ?></a><?php endif; ?>
 							<?php if ( $whatsapp ) : ?><a href="<?php echo esc_url( 'https://wa.me/' . preg_replace( '/\D+/', '', $whatsapp ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">واتساپ</a><?php endif; ?>
-							<?php if ( $eitaa ) : ?><a href="<?php echo esc_url( 'https://eitaa.com/' . ltrim( $eitaa, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_eitaa_label', 'کانال ایتا' ) ); ?></a><?php endif; ?>
+							<?php if ( ! $is_online && $eitaa ) : ?><a href="<?php echo esc_url( 'https://eitaa.com/' . ltrim( $eitaa, '@' ) ); ?>" target="_blank" rel="noopener noreferrer" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'social_eitaa_label', 'کانال ایتا' ) ); ?></a><?php endif; ?>
 						</div>
 					</div>
 				<?php endif; ?>

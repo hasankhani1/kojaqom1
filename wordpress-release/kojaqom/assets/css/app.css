@@ -546,6 +546,15 @@ img { max-width: 100%; height: auto; display: block; }
 .kq-msg { padding: 0.65rem 0.85rem; border-radius: 10px; background: #fff; border: 1px solid #e2e8f0; font-size: 0.88rem; }
 .kq-msg.is-admin { background: #f0fdfa; border-right: 3px solid var(--kq-primary); }
 .kq-msg p { margin: 0.35rem 0 0; }
+.kq-alert-warn { background: #fffbeb; border: 1px solid #fde68a; border-right: 4px solid #d97706; color: #78350f; }
+.kq-header-icon-link { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--kq-border); background: #fff; color: var(--kq-text); font-size: 1.15rem; text-decoration: none; transition: border-color .15s ease, color .15s ease; }
+.kq-header-icon-link:hover { border-color: var(--kq-primary); color: var(--kq-primary); }
+.kq-header-icon-link .kq-bm-badge { position: absolute; top: -6px; left: -6px; }
+.kq-search-bar-form { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+.kq-search-bar-form .kq-input { flex: 1 1 260px; }
+@media (max-width: 960px) {
+  .kq-header-acct-link { display: none; }
+}
 
 @media print {
   body * { visibility: hidden; }
