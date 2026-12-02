@@ -387,11 +387,133 @@
     });
   }
 
+  // 6b. Dynamic Online Business vs Physical Place toggle in Submission Form (with optional physical address map).
+  document.querySelectorAll('[data-kq-place-type-toggle]').forEach(function (selectEl) {
+    const form = selectEl.closest('form');
+    if (!form) return;
+    const onlineBox = form.querySelector('[data-kq-online-fields]');
+    const mapBox = form.querySelector('[data-kq-physical-map-field]');
+    const physToggleWrap = form.querySelector('[data-kq-online-physical-toggle-wrap]');
+    const physToggle = form.querySelector('[data-kq-online-physical-toggle]');
+    const addrInput = form.querySelector('#kq-sub-address');
+    const addrLabel = form.querySelector('[data-kq-address-label]');
+    const hoodReq = form.querySelector('[data-kq-hood-req]');
+
+    function syncPlaceTypeFields() {
+      const isOnline = selectEl.value === 'online_business';
+      const showMap = !isOnline || Boolean(physToggle && physToggle.checked);
+      if (onlineBox) onlineBox.hidden = !isOnline;
+      if (physToggleWrap) physToggleWrap.hidden = !isOnline;
+      if (mapBox) mapBox.hidden = !showMap;
+      if (addrInput) {
+        addrInput.required = !isOnline;
+        addrInput.placeholder = isOnline
+          ? 'اختیاری — در صورت داشتن دفتر، کارگاه یا محل تحویل حضوری وارد کنید'
+          : 'قم، محله، خیابان، پلاک';
+      }
+      if (addrLabel) {
+        addrLabel.textContent = isOnline
+          ? 'آدرس حضوری / محل تحویل حضوری (اختیاری)'
+          : 'نشانی دقیق *';
+      }
+      if (hoodReq) {
+        hoodReq.textContent = isOnline ? '(اختیاری)' : '*';
+      }
+      if (showMap && mapBox) {
+        window.dispatchEvent(new Event('kq:map-resize'));
+        window.dispatchEvent(new Event('resize'));
+      }
+    }
+
+    selectEl.addEventListener('change', syncPlaceTypeFields);
+    if (physToggle) {
+      physToggle.addEventListener('change', syncPlaceTypeFields);
+    }
+    form.addEventListener('reset', function () { setTimeout(syncPlaceTypeFields, 0); });
+    syncPlaceTypeFields();
+  });
+
+  // 6c. Optional physical address map toggle inside Business Portal online business edit forms.
+  document.querySelectorAll('[data-kq-portal-map-toggle]').forEach(function (toggleEl) {
+    const form = toggleEl.closest('form');
+    const mapWrap = form ? form.querySelector('[data-kq-portal-map-wrap]') : null;
+    if (!mapWrap) return;
+    function syncPortalMap() {
+      mapWrap.hidden = !toggleEl.checked;
+      if (toggleEl.checked) {
+        window.dispatchEvent(new Event('kq:map-resize'));
+        window.dispatchEvent(new Event('resize'));
+      }
+    }
+    toggleEl.addEventListener('change', syncPortalMap);
+  });
+
+  // 6d. Business Portal Ticket: show blog URLs input when `blog_link_request` is selected + quick shortcut buttons.
+  document.querySelectorAll('[data-kq-ticket-category]').forEach(function (catEl) {
+    const form = catEl.closest('form');
+    const wrap = form ? form.querySelector('[data-kq-ticket-blog-urls-wrap]') : null;
+    if (!wrap) return;
+    function syncBlogUrlsWrap() {
+      const isBlogReq = catEl.value === 'blog_link_request';
+      wrap.hidden = !isBlogReq;
+      const ta = wrap.querySelector('textarea[name="blog_urls"]');
+      if (ta) ta.required = isBlogReq;
+    }
+    catEl.addEventListener('change', syncBlogUrlsWrap);
+    form.addEventListener('reset', function () { setTimeout(syncBlogUrlsWrap, 0); });
+    syncBlogUrlsWrap();
+  });
+
+  document.querySelectorAll('[data-kq-request-blog-link]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const placeId = btn.getAttribute('data-kq-request-blog-link') || '0';
+      const placeTitle = btn.getAttribute('data-place-title') || '';
+      const ticketBox = document.getElementById('kq-portal-ticket-box');
+      const form = ticketBox ? ticketBox.querySelector('form[data-kq-portal-ticket]') : null;
+      if (!form) return;
+      const catEl = form.querySelector('[data-kq-ticket-category]');
+      const placeSel = form.querySelector('select[name="place_id"]');
+      const subjEl = form.querySelector('input[name="subject"]');
+      const urlsEl = form.querySelector('textarea[name="blog_urls"]');
+      if (catEl) {
+        catEl.value = 'blog_link_request';
+        catEl.dispatchEvent(new Event('change'));
+      }
+      if (placeSel && placeId) placeSel.value = placeId;
+      if (subjEl && !subjEl.value.trim()) {
+        subjEl.value = 'درخواست اتصال مطالب وبلاگ به صفحه ' + placeTitle;
+      }
+      ticketBox.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (urlsEl) setTimeout(function () { urlsEl.focus(); }, 300);
+    });
+  });
+
+  // 6e. Regular User Ticket Form: toggle business/violation fields when switching between violation_report & user_support.
+  document.querySelectorAll('[data-kq-user-ticket-category]').forEach(function (catEl) {
+    const form = catEl.closest('form');
+    const wrap = form ? form.querySelector('[data-kq-user-ticket-violation-fields]') : null;
+    const placeSel = form ? form.querySelector('[data-kq-user-ticket-place]') : null;
+    if (!wrap) return;
+    function syncUserTicketFields() {
+      const isViol = catEl.value === 'violation_report';
+      wrap.hidden = !isViol;
+      if (placeSel) placeSel.required = isViol;
+    }
+    catEl.addEventListener('change', syncUserTicketFields);
+    form.addEventListener('reset', function () { setTimeout(syncUserTicketFields, 0); });
+    syncUserTicketFields();
+  });
+
   bindRestForm('[data-kq-submit-place]', 'submissions');
   bindRestForm('[data-kq-report-form]', 'reports');
   bindRestForm('[data-kq-claim-form]', 'claims');
   bindRestForm('[data-kq-contact-form]', 'contact');
+  bindRestForm('[data-kq-user-ticket]', 'user/tickets', { reloadAfter: true });
+  bindRestForm('[data-kq-user-ticket-reply]', function (form) {
+    return 'user/tickets/' + encodeURIComponent(form.getAttribute('data-kq-user-ticket-reply')) + '/reply';
+  }, { reloadAfter: true });
   bindRestForm('[data-kq-portal-branch]', 'portal/branches', { reloadAfter: true });
+  bindRestForm('[data-kq-portal-offer]', 'portal/offers', { reloadAfter: true });
   bindRestForm('[data-kq-edit-branch-form]', function (form) {
     return 'portal/branches/' + encodeURIComponent(form.getAttribute('data-kq-edit-branch-form')) + '/update';
   }, { keepValues: true, reloadAfter: true });
@@ -407,6 +529,10 @@
   }, {
     keepValues: true,
     transformPayload: function (payload, form) {
+      const mapToggle = form.querySelector('[data-kq-portal-map-toggle]');
+      if (mapToggle) {
+        payload.has_physical_address = mapToggle.checked ? '1' : '0';
+      }
       const hourRows = form.querySelectorAll('[data-kq-hour-day]');
       if (hourRows.length > 0) {
         const hours = {};
@@ -433,6 +559,37 @@
     const placeSel = document.getElementById('kq-checkout-place-id');
     const gwSel = document.getElementById('kq-checkout-gateway');
     const statusEl = checkoutBox.querySelector('[data-kq-checkout-status]');
+    const titleEl = checkoutBox.querySelector('[data-kq-upgrade-title]');
+    const subEl = checkoutBox.querySelector('[data-kq-upgrade-sub]');
+    const featBtn = checkoutBox.querySelector('[data-kq-checkout-plan="featured"]');
+    const vipBtn = checkoutBox.querySelector('[data-kq-checkout-plan="vip"]');
+    const gwLabel = checkoutBox.getAttribute('data-gw-label') || 'زرین‌پال / زیبال';
+
+    function syncCheckoutLabels() {
+      if (!placeSel || !placeSel.options || placeSel.selectedIndex < 0) return;
+      const opt = placeSel.options[placeSel.selectedIndex];
+      const isOnline = opt.getAttribute('data-place-type') === 'online_business';
+      const featLbl = opt.getAttribute('data-feat-label');
+      const vipLbl = opt.getAttribute('data-vip-label');
+      if (featBtn && featLbl) featBtn.textContent = featLbl;
+      if (vipBtn && vipLbl) vipBtn.textContent = vipLbl;
+      if (titleEl) {
+        titleEl.textContent = isOnline
+          ? 'ارتقای پکیج تبلیغاتی کسب‌وکارهای آنلاین قم'
+          : 'ارتقای آنلاین پکیج تبلیغاتی و پین طلایی نقشه قم';
+      }
+      if (subEl) {
+        subEl.textContent = isOnline
+          ? 'کسب‌وکار آنلاین مورد نظر را انتخاب کرده و پکیج ماهانه ویژه بخش آنلاین را از طریق (' + gwLabel + ') فعال کنید.'
+          : 'مکان مورد نظر را انتخاب کرده و پکیج ماهانه را به صورت آنلاین (' + gwLabel + ') فعال کنید.';
+      }
+    }
+
+    if (placeSel) {
+      placeSel.addEventListener('change', syncCheckoutLabels);
+      syncCheckoutLabels();
+    }
+
     checkoutBox.querySelectorAll('[data-kq-checkout-plan]').forEach(function (btn) {
       btn.addEventListener('click', async function () {
         const planType = btn.getAttribute('data-kq-checkout-plan');
@@ -530,6 +687,69 @@
         delBranchBtn.removeAttribute('data-kq-confirmed');
         delBranchBtn.textContent = 'حذف شعبه';
       }
+      return;
+    }
+
+    const delOfferBtn = e.target.closest('[data-kq-delete-offer]');
+    if (delOfferBtn) {
+      e.preventDefault();
+      const offerId = delOfferBtn.getAttribute('data-kq-delete-offer');
+      if (!offerId) return;
+      if (!delOfferBtn.hasAttribute('data-kq-confirmed')) {
+        delOfferBtn.setAttribute('data-kq-confirmed', '1');
+        delOfferBtn.textContent = 'تایید حذف؟';
+        setTimeout(function () {
+          if (delOfferBtn.isConnected) {
+            delOfferBtn.removeAttribute('data-kq-confirmed');
+            delOfferBtn.textContent = 'حذف تخفیف';
+          }
+        }, 4000);
+        return;
+      }
+      delOfferBtn.disabled = true;
+      try {
+        await apiPost('portal/offers/' + encodeURIComponent(offerId) + '/delete', {});
+        const item = delOfferBtn.closest('[data-kq-offer-item]');
+        if (item) item.remove();
+      } catch (err) {
+        delOfferBtn.disabled = false;
+        delOfferBtn.removeAttribute('data-kq-confirmed');
+        delOfferBtn.textContent = 'حذف تخفیف';
+      }
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-kq-copy-coupon]');
+    if (copyBtn) {
+      e.preventDefault();
+      const code = copyBtn.getAttribute('data-kq-copy-coupon') || '';
+      const offerId = copyBtn.getAttribute('data-offer-id') || '';
+      if (!code) return;
+      const origText = copyBtn.getAttribute('data-orig-text') || copyBtn.textContent;
+      copyBtn.setAttribute('data-orig-text', origText);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(code);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = code;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        copyBtn.textContent = '✓ کپی شد!';
+        setTimeout(function () {
+          if (copyBtn.isConnected) copyBtn.textContent = origText;
+        }, 2400);
+        if (offerId) {
+          apiPost('offers/' + encodeURIComponent(offerId) + '/copy', {}).catch(function () {});
+        }
+      } catch (err) {
+        copyBtn.textContent = code;
+      }
     }
   });
 
@@ -603,7 +823,8 @@
       if (!phone || !code) return;
       if (statusEl) statusEl.textContent = 'در حال بررسی کد...';
       try {
-        const res = await apiPost('auth/otp-verify', { phone: phone, code: code });
+        const otpRedirect = box.getAttribute('data-otp-redirect') || '';
+        const res = await apiPost('auth/otp-verify', { phone: phone, code: code, redirect_to: otpRedirect });
         if (statusEl) statusEl.textContent = res.message || 'ورود موفق! در حال انتقال...';
         window.location.href = (res && res.redirect) ? res.redirect : window.location.href;
       } catch (err) {
@@ -660,6 +881,36 @@
           setTimeout(function () { btn.textContent = orig; }, 2000);
         }
       } catch (e) {}
+    });
+  });
+
+  // 11. Advertising Page Plan Tabs Switcher (Physical vs Online Qom Businesses).
+  document.querySelectorAll('[data-kq-plan-tabs]').forEach(function (tabBar) {
+    const tabs = tabBar.querySelectorAll('[data-kq-plan-tab]');
+    const panels = document.querySelectorAll('[data-kq-plan-panel]');
+    tabs.forEach(function (tabBtn) {
+      tabBtn.addEventListener('click', function () {
+        const target = tabBtn.getAttribute('data-kq-plan-tab');
+        tabs.forEach(function (t) {
+          const active = t.getAttribute('data-kq-plan-tab') === target;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        panels.forEach(function (p) {
+          p.hidden = p.getAttribute('data-kq-plan-panel') !== target;
+        });
+        if (window.history && window.history.replaceState) {
+          try {
+            const u = new URL(window.location.href);
+            if (target === 'online') {
+              u.searchParams.set('tab', 'online');
+            } else {
+              u.searchParams.delete('tab');
+            }
+            window.history.replaceState({}, '', u.toString());
+          } catch (e) {}
+        }
+      });
     });
   });
 })();

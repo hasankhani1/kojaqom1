@@ -84,6 +84,30 @@ function kojaqom_core_register_cpts_and_taxonomies(): void {
 		)
 	);
 
+	// 4. Curated Qom Collections / Lists CPT.
+	register_post_type(
+		'kojaqom_collection',
+		array(
+			'labels'       => array(
+				'name'          => 'کالکشن‌ها و لیست‌های قم',
+				'singular_name' => 'کالکشن موضوعی',
+				'add_new'       => 'افزودن کالکشن جدید',
+				'add_new_item'  => 'ساخت کالکشن و راهنمای موضوعی قم',
+				'edit_item'     => 'ویرایش کالکشن',
+				'view_item'     => 'مشاهده کالکشن',
+				'search_items'  => 'جستجو در کالکشن‌ها',
+				'not_found'     => 'کالکشنی یافت نشد.',
+				'menu_name'     => 'کالکشن‌های قم',
+			),
+			'public'       => true,
+			'has_archive'  => 'collections',
+			'rewrite'      => array( 'slug' => 'collection', 'with_front' => false ),
+			'show_in_rest' => true,
+			'menu_icon'    => 'dashicons-screenoptions',
+			'supports'     => array( 'title', 'editor', 'excerpt', 'thumbnail', 'author' ),
+		)
+	);
+
 	// Taxonomies.
 	register_taxonomy(
 		'place_category',
@@ -103,7 +127,7 @@ function kojaqom_core_register_cpts_and_taxonomies(): void {
 
 	register_taxonomy(
 		'place_neighborhood',
-		array( 'kojaqom_place', 'kojaqom_event', 'kojaqom_article' ),
+		array( 'kojaqom_place', 'kojaqom_event', 'kojaqom_article', 'kojaqom_collection' ),
 		array(
 			'labels'       => array(
 				'name'          => 'محله‌های قم',
@@ -141,7 +165,29 @@ add_action( 'init', 'kojaqom_core_register_cpts_and_taxonomies' );
 add_action(
 	'pre_get_posts',
 	static function ( WP_Query $query ): void {
-		if ( is_admin() || ! $query->is_main_query() ) {
+		if ( is_admin() ) {
+			return;
+		}
+
+		// Hide blocked businesses from all public archives, search, homepage grids, and listings.
+		if ( ! $query->is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
+			$pt           = $query->get( 'post_type' );
+			$is_place_qry = ( 'kojaqom_place' === $pt )
+				|| ( is_array( $pt ) && in_array( 'kojaqom_place', $pt, true ) )
+				|| $query->is_post_type_archive( 'kojaqom_place' )
+				|| $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) )
+				|| $query->is_search();
+			if ( $is_place_qry ) {
+				$blocked_ids = kojaqom_get_blocked_place_ids();
+				if ( ! empty( $blocked_ids ) ) {
+					$existing_not_in = $query->get( 'post__not_in' );
+					$existing_not_in = is_array( $existing_not_in ) ? array_map( 'intval', $existing_not_in ) : array();
+					$query->set( 'post__not_in', array_values( array_unique( array_merge( $existing_not_in, $blocked_ids ) ) ) );
+				}
+			}
+		}
+
+		if ( ! $query->is_main_query() ) {
 			return;
 		}
 
@@ -169,6 +215,23 @@ add_action(
 			}
 			$query->set( 'meta_query', $ev_meta );
 			$query->set( 'orderby', array( 'kq_ed_val' => 'DESC', 'date' => 'DESC' ) );
+			$query->set( 'posts_per_page', 12 );
+			return;
+		}
+
+		if ( $query->is_post_type_archive( 'kojaqom_collection' ) ) {
+			$c_scope = isset( $_GET['collection_scope'] ) ? sanitize_key( wp_unslash( $_GET['collection_scope'] ) ) : '';
+			if ( in_array( $c_scope, array( 'physical', 'online', 'mixed' ), true ) ) {
+				$query->set(
+					'meta_query',
+					array(
+						array(
+							'key'   => '_kojaqom_collection_scope',
+							'value' => $c_scope,
+						),
+					)
+				);
+			}
 			$query->set( 'posts_per_page', 12 );
 			return;
 		}
@@ -217,14 +280,26 @@ add_action(
 			);
 		}
 
-		if ( ! empty( $_GET['place_type'] ) ) {
-			$ptype = sanitize_key( wp_unslash( $_GET['place_type'] ) );
-			if ( in_array( $ptype, array( 'landmark', 'business', 'service' ), true ) ) {
-				$meta_query[] = array(
-					'key'   => '_kojaqom_place_type',
-					'value' => $ptype,
-				);
-			}
+		$ptype = ! empty( $_GET['place_type'] ) ? sanitize_key( wp_unslash( $_GET['place_type'] ) ) : '';
+		if ( in_array( $ptype, array( 'landmark', 'business', 'online_business', 'service' ), true ) ) {
+			$meta_query[] = array(
+				'key'   => '_kojaqom_place_type',
+				'value' => $ptype,
+			);
+		} elseif ( 'all' !== $ptype && $query->is_post_type_archive( 'kojaqom_place' ) ) {
+			// Keep physical Explore archive separate from the dedicated Online Businesses directory by default.
+			$meta_query[] = array(
+				'relation' => 'OR',
+				array(
+					'key'     => '_kojaqom_place_type',
+					'value'   => 'online_business',
+					'compare' => '!=',
+				),
+				array(
+					'key'     => '_kojaqom_place_type',
+					'compare' => 'NOT EXISTS',
+				),
+			);
 		}
 
 		if ( ! empty( $_GET['price'] ) ) {
@@ -362,6 +437,13 @@ add_action(
 			array( '%s' ),
 			array( '%d', '%s' )
 		);
+		$wpdb->update(
+			$t['offers'],
+			array( 'status' => 'expired' ),
+			array( 'place_id' => $post_id, 'status' => 'active' ),
+			array( '%s' ),
+			array( '%d', '%s' )
+		);
 	}
 );
 
@@ -382,6 +464,13 @@ add_action(
 		);
 		$wpdb->update(
 			$t['campaigns'],
+			array( 'status' => 'paused' ),
+			array( 'place_id' => $post_id, 'status' => 'active' ),
+			array( '%s' ),
+			array( '%d', '%s' )
+		);
+		$wpdb->update(
+			$t['offers'],
 			array( 'status' => 'paused' ),
 			array( 'place_id' => $post_id, 'status' => 'active' ),
 			array( '%s' ),

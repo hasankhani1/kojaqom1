@@ -12,7 +12,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 $settings    = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
 $portal_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'business_portal', 'business-portal' ) : home_url( '/business-portal/' );
 $submit_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'submit_place', 'submit-place' ) : home_url( '/submit-place/' );
-$ads_url     = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'advertising', 'advertising' ) : home_url( '/advertising/' );
+$online_url      = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'online_businesses', 'online-businesses' ) : home_url( '/online-businesses/' );
+$collections_url = get_post_type_archive_link( 'kojaqom_collection' ) ?: home_url( '/collections/' );
+$ads_url         = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'advertising', 'advertising' ) : home_url( '/advertising/' );
 $brands_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'brands', 'brands' ) : home_url( '/brands/' );
 $contact_url = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'contact', 'contact-us' ) : home_url( '/contact-us/' );
 $about_url   = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'about', 'about-kojaqom' ) : home_url( '/about-kojaqom/' );
@@ -63,6 +65,8 @@ $work_hours  = kojaqom_ui( 'footer', 'working_hours', '' );
 			<?php else : ?>
 				<ul>
 					<li><a href="<?php echo esc_url( $submit_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_submit', 'ثبت رایگان کسب‌وکار' ) ); ?></a></li>
+					<li><a href="<?php echo esc_url( $online_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_online_businesses', 'کسب‌وکارهای آنلاین قم' ) ); ?></a></li>
+					<li><a href="<?php echo esc_url( $collections_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_collections', 'کالکشن‌ها و راهنماهای قم' ) ); ?></a></li>
 					<li><a href="<?php echo esc_url( $portal_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_portal', 'ورود به پنل صاحبان کسب‌وکار' ) ); ?></a></li>
 					<li><a href="<?php echo esc_url( $ads_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_ads', 'تعرفه‌ها و تبلیغات VIP' ) ); ?></a></li>
 					<li><a href="<?php echo esc_url( $brands_url ); ?>"><?php echo esc_html( kojaqom_ui( 'footer', 'link_brands', 'برندها و شعب معتبر قم' ) ); ?></a></li>

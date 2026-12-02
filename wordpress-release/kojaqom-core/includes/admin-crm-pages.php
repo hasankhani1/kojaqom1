@@ -251,8 +251,10 @@ add_action(
 				'zibal_enabled'           => ! empty( $_POST['zibal_enabled'] ) ? 1 : 0,
 				'zibal_merchant'          => $resolve_secret( 'zibal_merchant', 'clear_zibal_merchant' ),
 				'zibal_sandbox'           => ! empty( $_POST['zibal_sandbox'] ) ? 1 : 0,
-				'featured_plan_price'     => max( 10000, absint( $_POST['featured_plan_price'] ?? 950000 ) ),
-				'vip_plan_price'          => max( 10000, absint( $_POST['vip_plan_price'] ?? 2400000 ) ),
+				'featured_plan_price'        => max( 10000, absint( $_POST['featured_plan_price'] ?? 950000 ) ),
+				'vip_plan_price'             => max( 10000, absint( $_POST['vip_plan_price'] ?? 2400000 ) ),
+				'online_featured_plan_price' => max( 10000, absint( $_POST['online_featured_plan_price'] ?? 650000 ) ),
+				'online_vip_plan_price'      => max( 10000, absint( $_POST['online_vip_plan_price'] ?? 1650000 ) ),
 				'sms_provider'            => $sms_provider,
 				'sms_admin_phone'         => sanitize_text_field( wp_unslash( $_POST['sms_admin_phone'] ?? '' ) ),
 				'sms_events_lead'         => ! empty( $_POST['sms_events_lead'] ) ? 1 : 0,
@@ -281,6 +283,10 @@ add_action(
 			);
 
 			update_option( 'kojaqom_site_settings', $updated );
+			if ( isset( $_POST['plan_entitlements'] ) && is_array( $_POST['plan_entitlements'] ) && function_exists( 'kojaqom_sanitize_plan_entitlements' ) ) {
+				$clean_ent = kojaqom_sanitize_plan_entitlements( wp_unslash( $_POST['plan_entitlements'] ) );
+				update_option( 'kojaqom_plan_entitlements', $clean_ent );
+			}
 			update_option( 'kojaqom_delete_data_on_uninstall', ! empty( $_POST['delete_data_on_uninstall'] ) ? 1 : 0 );
 			if ( function_exists( 'kojaqom_log_system_event' ) ) {
 				kojaqom_log_system_event(
@@ -288,11 +294,11 @@ add_action(
 						'log_type'  => 'audit',
 						'event_key' => 'settings.saved',
 						'status'    => 'ok',
-						'summary'   => 'ذخیره تنظیمات سایت، درگاه‌های پرداخت و سامانه پیامکی (کلیدهای حساس رمزنگاری شدند).',
+						'summary'   => 'ذخیره تنظیمات سایت، ماتریس پلن‌ها/تیک‌ها، درگاه‌های پرداخت و سامانه پیامکی.',
 					)
 				);
 			}
-			set_transient( 'kojaqom_admin_notice', 'تنظیمات عمومی، درگاه‌های پرداخت (زرین‌پال/زیبال) و سامانه پیامکی با رمزنگاری امن ذخیره شد.' . $webhook_warn, 30 );
+			set_transient( 'kojaqom_admin_notice', 'تنظیمات عمومی، ماتریس دسترسی/مدت/تیک‌های پلن‌ها، درگاه‌های پرداخت و سامانه پیامکی ذخیره شد.' . $webhook_warn, 30 );
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings' ) );
 			exit;
 		}
@@ -675,6 +681,29 @@ add_action(
 					update_post_meta( $pid, '_kojaqom_owner_id', $owner_id );
 					update_post_meta( $pid, '_kojaqom_address', $lead->address );
 					update_post_meta( $pid, '_kojaqom_phone', $lead->phone );
+					if ( ! empty( $lead->website ) ) {
+						update_post_meta( $pid, '_kojaqom_website', esc_url_raw( (string) $lead->website, array( 'http', 'https' ) ) );
+					}
+					if ( ! empty( $lead->instagram ) ) {
+						update_post_meta( $pid, '_kojaqom_instagram', sanitize_text_field( (string) $lead->instagram ) );
+					}
+					if ( ! empty( $lead->eitaa ) ) {
+						update_post_meta( $pid, '_kojaqom_eitaa', sanitize_text_field( (string) $lead->eitaa ) );
+					}
+					if ( ! empty( $lead->telegram ) ) {
+						update_post_meta( $pid, '_kojaqom_telegram', sanitize_text_field( (string) $lead->telegram ) );
+					}
+					if ( ! empty( $lead->delivery_scope ) ) {
+						update_post_meta( $pid, '_kojaqom_delivery_scope', sanitize_key( (string) $lead->delivery_scope ) );
+					}
+					$lead_is_online  = ( 'online_business' === (string) ( $lead->place_type ?: 'business' ) );
+					$lead_addr_clean = trim( (string) $lead->address );
+					$lead_has_phys   = $lead_is_online
+						&& '' !== $lead_addr_clean
+						&& 'فعالیت آنلاین در شهر قم' !== $lead_addr_clean
+						&& ! empty( $lead->lat )
+						&& ! empty( $lead->lng );
+					update_post_meta( $pid, '_kojaqom_has_physical_address', $lead_has_phys ? '1' : '0' );
 					update_post_meta( $pid, '_kojaqom_lat', $lead->lat ?: 34.6416 );
 					update_post_meta( $pid, '_kojaqom_lng', $lead->lng ?: 50.8789 );
 					update_post_meta( $pid, '_kojaqom_is_featured', '0' );
@@ -803,6 +832,161 @@ add_action(
 			exit;
 		}
 
+		// 6b-1. One-click provision/activate WP Business Portal user for an existing Owner.
+		if ( 'provision_owner_portal' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_provision_owner_portal_nonce' );
+			$oid   = absint( $_POST['owner_id'] ?? 0 );
+			$owner = $oid > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['owners']} WHERE id = %d", $oid ) ) : null;
+			if ( $owner ) {
+				$msg = 'پرتال صاحب کسب‌وکار فعال شد.';
+				if ( empty( $owner->wp_user_id ) ) {
+					$prov = kojaqom_provision_owner_wp_user( $oid, (string) $owner->name, (string) $owner->phone, (string) ( $owner->email ?? '' ) );
+					if ( ! empty( $prov['user_id'] ) ) {
+						$msg = sprintf( 'حساب کاربری پنل کسب‌وکار با نام کاربری «%s» ساخته و به پرونده #%d متصل شد.', $prov['username'], $oid );
+					}
+				}
+				$wpdb->update(
+					$t['owners'],
+					array( 'portal_enabled' => 1, 'updated_at' => current_time( 'mysql' ) ),
+					array( 'id' => $oid ),
+					array( '%d', '%s' ),
+					array( '%d' )
+				);
+				set_transient( 'kojaqom_admin_notice', $msg, 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
+		// 6b-2. Retroactively attach or detach an existing Place to/from an Owner (with optional instant owner/portal creation).
+		if ( 'attach_place_to_owner' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_attach_place_nonce' );
+			$pid = absint( $_POST['place_id'] ?? 0 );
+			$oid = absint( $_POST['owner_id'] ?? 0 );
+
+			if ( $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) ) {
+				// Optional quick-create owner when admin attaches an unassigned place to a brand-new business owner.
+				$new_name  = sanitize_text_field( wp_unslash( $_POST['new_owner_name'] ?? '' ) );
+				$new_phone = sanitize_text_field( wp_unslash( $_POST['new_owner_phone'] ?? '' ) );
+				if ( 0 === $oid && '' !== $new_name && '' !== $new_phone ) {
+					$norm_ph  = function_exists( 'kojaqom_normalize_iran_mobile' ) ? kojaqom_normalize_iran_mobile( $new_phone ) : '';
+					$store_ph = '' !== $norm_ph ? $norm_ph : $new_phone;
+					$ex_o     = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['owners']} WHERE phone = %s OR phone = %s LIMIT 1", $store_ph, $new_phone ) );
+					if ( $ex_o ) {
+						$oid = (int) $ex_o->id;
+						if ( empty( $ex_o->wp_user_id ) ) {
+							kojaqom_provision_owner_wp_user( $oid, (string) $ex_o->name, $store_ph, (string) ( $ex_o->email ?? '' ) );
+						}
+						$wpdb->update( $t['owners'], array( 'portal_enabled' => 1, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $oid ), array( '%d', '%s' ), array( '%d' ) );
+					} else {
+						$wpdb->insert(
+							$t['owners'],
+							array(
+								'name'           => $new_name,
+								'brand_name'     => get_the_title( $pid ),
+								'phone'          => $store_ph,
+								'email'          => sanitize_email( wp_unslash( $_POST['new_owner_email'] ?? '' ) ),
+								'verified'       => 1,
+								'plan_type'      => 'free',
+								'portal_enabled' => 1,
+								'created_at'     => current_time( 'mysql' ),
+								'updated_at'     => current_time( 'mysql' ),
+							),
+							array( '%s', '%s', '%s', '%s', '%d', '%s', '%d', '%s', '%s' )
+						);
+						$oid = (int) $wpdb->insert_id;
+						if ( $oid > 0 ) {
+							kojaqom_provision_owner_wp_user( $oid, $new_name, $store_ph, sanitize_email( wp_unslash( $_POST['new_owner_email'] ?? '' ) ) );
+						}
+					}
+				}
+
+				if ( $oid > 0 ) {
+					$owner_row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['owners']} WHERE id = %d", $oid ) );
+					if ( $owner_row ) {
+						if ( empty( $owner_row->wp_user_id ) && ! empty( $_POST['auto_provision_portal'] ) ) {
+							kojaqom_provision_owner_wp_user( $oid, (string) $owner_row->name, (string) $owner_row->phone, (string) ( $owner_row->email ?? '' ) );
+							$wpdb->update( $t['owners'], array( 'portal_enabled' => 1, 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $oid ), array( '%d', '%s' ), array( '%d' ) );
+						}
+						update_post_meta( $pid, '_kojaqom_owner_id', $oid );
+						kojaqom_sync_place_geo_row( $pid );
+						kojaqom_sync_owner_places_plan( $oid, (string) $owner_row->plan_type, $owner_row->plan_expires_at ? (string) $owner_row->plan_expires_at : null );
+						set_transient(
+							'kojaqom_admin_notice',
+							sprintf( 'کسب‌وکار «%s» با موفقیت به پرونده مالک «%s» (#%d) متصل شد و در پنل ایشان قابل مدیریت است.', get_the_title( $pid ), $owner_row->name, $oid ),
+							30
+						);
+					}
+				}
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
+		if ( 'detach_place_from_owner' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_detach_place_nonce' );
+			$pid = absint( $_POST['place_id'] ?? 0 );
+			if ( $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) ) {
+				update_post_meta( $pid, '_kojaqom_owner_id', 0 );
+				kojaqom_sync_place_geo_row( $pid );
+				set_transient( 'kojaqom_admin_notice', sprintf( 'اتصال کسب‌وکار «%s» از پرونده مالک جدا شد.', get_the_title( $pid ) ), 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
+		// 6b-3. Block / Unblock Violating Business Owner (locks Business Portal except Tickets + saves confidential admin/operator note).
+		if ( 'block_owner' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_block_owner_nonce' );
+			$oid           = absint( $_POST['owner_id'] ?? 0 );
+			$internal_note = sanitize_textarea_field( wp_unslash( $_POST['internal_violation_note'] ?? '' ) );
+			$public_notice = sanitize_text_field( wp_unslash( $_POST['public_block_notice'] ?? '' ) );
+			if ( $oid > 0 && function_exists( 'kojaqom_sync_owner_block_state' ) ) {
+				kojaqom_sync_owner_block_state( $oid, true, $internal_note, $public_notice, true );
+				set_transient(
+					'kojaqom_admin_notice',
+					sprintf( 'کسب‌وکار مالک #%d مسدود (بلاک) شد؛ پنل کسب‌وکار قفل و نمایش عمومی متوقف گردید، بخش تیکت باز ماند و پیام محرمانه برای ادمین‌ها و اپراتورها ذخیره شد.', $oid ),
+					30
+				);
+			}
+			$back_tk = absint( $_POST['redirect_ticket_id'] ?? 0 );
+			wp_safe_redirect( $back_tk > 0 ? admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $back_tk ) : admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
+		if ( 'unblock_owner' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_unblock_owner_nonce' );
+			$oid       = absint( $_POST['owner_id'] ?? 0 );
+			$keep_note = ! empty( $_POST['keep_internal_note'] );
+			$upd_note  = sanitize_textarea_field( wp_unslash( $_POST['internal_violation_note'] ?? '' ) );
+			if ( $oid > 0 && function_exists( 'kojaqom_sync_owner_block_state' ) ) {
+				kojaqom_sync_owner_block_state( $oid, false, $upd_note, '', $keep_note );
+				set_transient(
+					'kojaqom_admin_notice',
+					sprintf( 'رفع مسدودیت مالک #%d انجام شد؛ پنل کسب‌وکار و نمایش عمومی کسب‌وکارهای متصل مجدداً فعال شدند.', $oid ),
+					30
+				);
+			}
+			$back_tk = absint( $_POST['redirect_ticket_id'] ?? 0 );
+			wp_safe_redirect( $back_tk > 0 ? admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $back_tk ) : admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
 		// 6c. Delete Business Owner (with full cascade cleanup to prevent orphan references).
 		if ( 'delete_owner' === $action ) {
 			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
@@ -912,9 +1096,53 @@ add_action(
 						if ( $tk_owner ) {
 							kojaqom_notify_ticket_event( $tid, (string) $tk_row->subject, $body, (string) ( $tk_owner->email ?? '' ), false, (string) ( $tk_owner->phone ?? '' ) );
 						}
+					} elseif ( $tk_row && ! empty( $tk_row->reporter_user_id ) ) {
+						$rep_u = get_userdata( (int) $tk_row->reporter_user_id );
+						if ( $rep_u instanceof WP_User ) {
+							$rep_mob = (string) get_user_meta( (int) $rep_u->ID, 'kojaqom_mobile', true );
+							kojaqom_notify_ticket_event( $tid, (string) $tk_row->subject, $body, (string) $rep_u->user_email, false, $rep_mob );
+						}
 					}
 				}
 				set_transient( 'kojaqom_admin_notice', 'پاسخ و وضعیت تیکت ذخیره شد.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $tid ) );
+			exit;
+		}
+
+		// 8a2. 1-Click Block Reported Business from Citizen Violation Ticket Thread.
+		if ( 'block_place_from_ticket' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) || ! current_user_can( 'kojaqom_manage_tickets' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_block_place_from_ticket_nonce' );
+			$tid           = absint( $_POST['ticket_id'] ?? 0 );
+			$pid           = absint( $_POST['place_id'] ?? 0 );
+			$internal_note = mb_substr( sanitize_textarea_field( wp_unslash( $_POST['internal_violation_note'] ?? '' ) ), 0, 3000 );
+			$public_notice = mb_substr( sanitize_text_field( wp_unslash( $_POST['public_block_notice'] ?? '' ) ), 0, 240 );
+			if ( $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) ) {
+				$linked_oid = absint( get_post_meta( $pid, '_kojaqom_owner_id', true ) );
+				if ( $linked_oid > 0 && function_exists( 'kojaqom_sync_owner_block_state' ) ) {
+					kojaqom_sync_owner_block_state( $linked_oid, true, $internal_note, $public_notice );
+				} else {
+					update_post_meta( $pid, '_kojaqom_is_blocked', '1' );
+					update_post_meta( $pid, '_kojaqom_blocked_at', current_time( 'mysql' ) );
+					update_post_meta( $pid, '_kojaqom_blocked_by', get_current_user_id() );
+					update_post_meta( $pid, '_kojaqom_internal_violation_note', $internal_note );
+					if ( function_exists( 'kojaqom_log_system_event' ) ) {
+						kojaqom_log_system_event(
+							array(
+								'log_type'  => 'audit',
+								'event_key' => 'place.blocked',
+								'status'    => 'info',
+								'ref_id'    => (string) $pid,
+								'summary'   => sprintf( 'مسدودسازی مستقیم کسب‌وکار #%d از طریق تیکت گزارش تخلف #%d.', $pid, $tid ),
+								'details'   => $internal_note,
+							)
+						);
+					}
+				}
+				set_transient( 'kojaqom_admin_notice', 'کسب‌وکار گزارش‌شده مسدود شد و پیام محرمانه داخلی برای ادمین‌ها و اپراتورها ذخیره گردید.', 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $tid ) );
 			exit;
@@ -1025,6 +1253,165 @@ add_action(
 				set_transient( 'kojaqom_admin_notice', $reply_msg, 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $tid ) );
+			exit;
+		}
+
+		// 8c. One-click attach resolved blog/magazine links from a ticket to the place page.
+		if ( 'approve_blog_link_ticket' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_tickets' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_approve_blog_link_nonce' );
+			$tid       = absint( $_POST['ticket_id'] ?? 0 );
+			$place_id  = absint( $_POST['place_id'] ?? 0 );
+			$extra_txt = sanitize_textarea_field( wp_unslash( $_POST['extra_blog_urls'] ?? '' ) );
+			$tk_row    = $tid > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['tickets']} WHERE id = %d", $tid ) ) : null;
+			if ( $tk_row ) {
+				if ( 0 === $place_id && ! empty( $tk_row->place_id ) ) {
+					$place_id = (int) $tk_row->place_id;
+				}
+				if ( $place_id > 0 && 'kojaqom_place' === get_post_type( $place_id ) && function_exists( 'kojaqom_resolve_internal_blog_ids_from_text' ) ) {
+					$msgs      = $wpdb->get_results( $wpdb->prepare( "SELECT body FROM {$t['ticket_messages']} WHERE ticket_id = %d", $tid ) );
+					$all_text  = $extra_txt . "\n";
+					foreach ( (array) $msgs as $m ) {
+						$all_text .= "\n" . (string) $m->body;
+					}
+					$resolved  = kojaqom_resolve_internal_blog_ids_from_text( $all_text );
+					$new_ids   = $resolved['post_ids'];
+					if ( ! empty( $new_ids ) ) {
+						$cur_raw = (string) get_post_meta( $place_id, '_kojaqom_related_blog_ids', true );
+						$cur_ids = array_values( array_filter( array_map( 'absint', explode( ',', $cur_raw ) ) ) );
+						$merged  = array_values( array_unique( array_merge( $cur_ids, $new_ids ) ) );
+						update_post_meta( $place_id, '_kojaqom_related_blog_ids', implode( ',', $merged ) );
+
+						$reply_msg = sprintf( 'تعداد %d مطلب وبلاگ/مجله با موفقیت به صفحه «%s» متصل و در صفحه کسب‌وکار فعال شد.', count( $new_ids ), get_the_title( $place_id ) );
+						$wpdb->insert(
+							$t['ticket_messages'],
+							array(
+								'ticket_id'   => $tid,
+								'sender_role' => 'admin',
+								'sender_name' => wp_get_current_user()->display_name,
+								'body'        => $reply_msg,
+								'created_at'  => current_time( 'mysql' ),
+							),
+							array( '%d', '%s', '%s', '%s', '%s' )
+						);
+						$wpdb->update( $t['tickets'], array( 'place_id' => $place_id, 'status' => 'answered', 'updated_at' => current_time( 'mysql' ) ), array( 'id' => $tid ), array( '%d', '%s', '%s' ), array( '%d' ) );
+						set_transient( 'kojaqom_admin_notice', $reply_msg, 30 );
+					} else {
+						set_transient( 'kojaqom_admin_notice', 'هیچ پیوند معتبری از مطالب منتشرشده وبلاگ/مجله همین سایت در متن تیکت شناسایی نشد. می‌توانید مطالب را دستی از صفحه ویرایش مکان متصل کنید.', 30 );
+					}
+				} else {
+					set_transient( 'kojaqom_admin_notice', 'ابتدا کسب‌وکار مقصد را انتخاب کنید تا مطالب وبلاگ به آن متصل شوند.', 30 );
+				}
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-tickets&ticket_id=' . $tid ) );
+			exit;
+		}
+
+		// 8d. Offline Qom Province Map System Settings, ZIP Upload/Import, Activation & Deletion.
+		if ( 'save_map_settings' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_save_map_settings_nonce' );
+			if ( function_exists( 'kojaqom_sanitize_map_settings' ) ) {
+				$raw_map = isset( $_POST['map_cfg'] ) && is_array( $_POST['map_cfg'] ) ? wp_unslash( $_POST['map_cfg'] ) : array();
+				$clean   = kojaqom_sanitize_map_settings( $raw_map );
+				if ( ! empty( $_POST['bump_map_version'] ) ) {
+					$clean['map_version'] = (string) time();
+				}
+				update_option( 'kojaqom_map_settings', $clean );
+				set_transient( 'kojaqom_admin_notice', 'تنظیمات سیستم نقشه استان قم ذخیره شد. تمامی نشانک‌ها (پین‌های) ثبت‌شده روی نقشه بدون هیچ تغییری حفظ شدند.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings#kq-offline-map-manager' ) );
+			exit;
+		}
+
+		if ( 'upload_offline_map_zip' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_upload_map_zip_nonce' );
+			if ( ! empty( $_FILES['map_pack_zip']['tmp_name'] ) && empty( $_FILES['map_pack_zip']['error'] ) && function_exists( 'kojaqom_extract_offline_map_zip' ) ) {
+				$orig_name = sanitize_file_name( (string) ( $_FILES['map_pack_zip']['name'] ?? '' ) );
+				if ( ! preg_match( '/\.zip$/i', $orig_name ) ) {
+					set_transient( 'kojaqom_admin_notice', 'فقط فایل فشرده با پسوند .zip مجاز است.', 30 );
+				} else {
+					$res = kojaqom_extract_offline_map_zip( (string) $_FILES['map_pack_zip']['tmp_name'] );
+					if ( ! empty( $res['ok'] ) ) {
+						if ( ! empty( $_POST['activate_after_extract'] ) && function_exists( 'kojaqom_activate_offline_map_pack' ) ) {
+							kojaqom_activate_offline_map_pack( $res['pack_id'], 'offline_hybrid' );
+						}
+						set_transient( 'kojaqom_admin_notice', sprintf( 'بسته نقشه آفلاین «%s» با %d کاشی معتبر استخراج شد.', $res['pack_id'], (int) $res['extracted'] ), 30 );
+					} else {
+						set_transient( 'kojaqom_admin_notice', 'خطا در استخراج بسته نقشه: ' . (string) ( $res['error'] ?? 'نامشخص' ), 30 );
+					}
+				}
+			} else {
+				set_transient( 'kojaqom_admin_notice', 'لطفاً یک فایل ZIP معتبر برای بسته کاشی‌های نقشه انتخاب کنید.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings#kq-offline-map-manager' ) );
+			exit;
+		}
+
+		if ( 'import_offline_map_zip' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_import_map_zip_nonce' );
+			$fname = sanitize_file_name( wp_unslash( $_POST['import_filename'] ?? '' ) );
+			if ( preg_match( '/^[a-zA-Z0-9._-]+\.zip$/i', $fname ) && function_exists( 'kojaqom_get_offline_maps_paths' ) && function_exists( 'kojaqom_extract_offline_map_zip' ) ) {
+				$paths    = kojaqom_get_offline_maps_paths();
+				$zip_path = $paths['import_dir'] . '/' . $fname;
+				$res      = kojaqom_extract_offline_map_zip( $zip_path );
+				if ( ! empty( $res['ok'] ) ) {
+					if ( ! empty( $_POST['activate_after_extract'] ) && function_exists( 'kojaqom_activate_offline_map_pack' ) ) {
+						kojaqom_activate_offline_map_pack( $res['pack_id'], 'offline_hybrid' );
+					}
+					set_transient( 'kojaqom_admin_notice', sprintf( 'فایل «%s» به نسخه آفلاین «%s» (%d کاشی) تبدیل و نصب شد.', $fname, $res['pack_id'], (int) $res['extracted'] ), 30 );
+				} else {
+					set_transient( 'kojaqom_admin_notice', 'خطا در ایمپورت بسته نقشه: ' . (string) ( $res['error'] ?? 'نامشخص' ), 30 );
+				}
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings#kq-offline-map-manager' ) );
+			exit;
+		}
+
+		if ( 'activate_offline_map_pack' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_pack_action_nonce' );
+			$pack_id = sanitize_file_name( wp_unslash( $_POST['pack_id'] ?? '' ) );
+			$sw_src  = sanitize_key( wp_unslash( $_POST['switch_source'] ?? '' ) );
+			$res     = function_exists( 'kojaqom_activate_offline_map_pack' ) ? kojaqom_activate_offline_map_pack( $pack_id, $sw_src ) : array( 'ok' => false, 'error' => 'ماژول غیرفعال است.' );
+			set_transient(
+				'kojaqom_admin_notice',
+				! empty( $res['ok'] )
+					? sprintf( 'نسخه نقشه آفلاین «%s» با موفقیت فعال شد و کش مرورگرها به‌صورت خودکار تازه گردید.', $pack_id )
+					: 'خطا: ' . (string) ( $res['error'] ?? 'نامشخص' ),
+				30
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings#kq-offline-map-manager' ) );
+			exit;
+		}
+
+		if ( 'delete_offline_map_pack' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_settings' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_pack_action_nonce' );
+			$pack_id = sanitize_file_name( wp_unslash( $_POST['pack_id'] ?? '' ) );
+			$res     = function_exists( 'kojaqom_delete_offline_map_pack' ) ? kojaqom_delete_offline_map_pack( $pack_id ) : array( 'ok' => false, 'error' => 'ماژول غیرفعال است.' );
+			set_transient(
+				'kojaqom_admin_notice',
+				! empty( $res['ok'] )
+					? sprintf( 'نسخه قدیمی نقشه «%s» با موفقیت حذف شد.', $pack_id )
+					: 'خطا: ' . (string) ( $res['error'] ?? 'نامشخص' ),
+				30
+			);
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-settings#kq-offline-map-manager' ) );
 			exit;
 		}
 
@@ -1248,7 +1635,7 @@ add_action(
 						'title'        => $title,
 						'owner_id'     => $owner_id,
 						'place_id'     => $place_id,
-						'slot_type'    => in_array( $slot, array( 'map_pin_vip', 'homepage_featured', 'category_top' ), true ) ? $slot : 'map_pin_vip',
+						'slot_type'    => in_array( $slot, array( 'map_pin_vip', 'homepage_featured', 'category_top', 'online_featured', 'online_vip' ), true ) ? $slot : 'map_pin_vip',
 						'status'       => 'active',
 						'start_date'   => current_time( 'mysql' ),
 						'end_date'     => $end_date,
@@ -1307,6 +1694,85 @@ add_action(
 				set_transient( 'kojaqom_admin_notice', 'کمپین حذف و وضعیت مکان بروزرسانی شد.', 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-campaigns' ) );
+			exit;
+		}
+
+		// 11. Create / Status-Update / Delete Timed Discounts & Coupons (`kojaqom_offers`).
+		if ( 'create_offer' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_campaigns' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_create_offer_nonce' );
+			$place_id       = absint( $_POST['offer_place_id'] ?? 0 );
+			$title          = mb_substr( sanitize_text_field( wp_unslash( $_POST['offer_title'] ?? '' ) ), 0, 180 );
+			$discount_label = mb_substr( sanitize_text_field( wp_unslash( $_POST['offer_discount_label'] ?? '' ) ), 0, 60 );
+			$coupon_code    = mb_substr( preg_replace( '/[^A-Z0-9_-]/', '', strtoupper( trim( (string) wp_unslash( $_POST['offer_coupon_code'] ?? '' ) ) ) ), 0, 32 );
+			$offer_scope    = sanitize_key( wp_unslash( $_POST['offer_scope'] ?? 'both' ) );
+			$expires_raw    = sanitize_text_field( wp_unslash( $_POST['offer_expires_at'] ?? '' ) );
+			$desc           = mb_substr( sanitize_textarea_field( wp_unslash( $_POST['offer_description'] ?? '' ) ), 0, 800 );
+
+			if ( $place_id > 0 && 'kojaqom_place' === get_post_type( $place_id ) && '' !== $title && '' !== $discount_label && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $expires_raw ) ) {
+				$owner_id = absint( get_post_meta( $place_id, '_kojaqom_owner_id', true ) );
+				$now_sql  = current_time( 'mysql' );
+				$wpdb->insert(
+					$t['offers'],
+					array(
+						'owner_id'       => $owner_id,
+						'place_id'       => $place_id,
+						'title'          => $title,
+						'description'    => $desc,
+						'coupon_code'    => $coupon_code,
+						'discount_label' => $discount_label,
+						'offer_scope'    => in_array( $offer_scope, array( 'in_person', 'online', 'both' ), true ) ? $offer_scope : 'both',
+						'starts_at'      => $now_sql,
+						'expires_at'     => $expires_raw . ' 23:59:59',
+						'status'         => 'active',
+						'usage_clicks'   => 0,
+						'created_at'     => $now_sql,
+						'updated_at'     => $now_sql,
+					),
+					array( '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' )
+				);
+				set_transient( 'kojaqom_admin_notice', 'تخفیف و کوپن زمان‌دار با موفقیت ایجاد و فعال شد.', 30 );
+			} else {
+				set_transient( 'kojaqom_admin_notice', 'خطا: لطفاً مکان معتبر، عنوان تخفیف، برچسب تخفیف و تاریخ انقضا را وارد کنید.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-campaigns#kq-admin-offers' ) );
+			exit;
+		}
+
+		if ( 'update_offer_status' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_campaigns' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_offer_status_nonce' );
+			$oid = absint( $_POST['offer_id'] ?? 0 );
+			$nst = sanitize_key( wp_unslash( $_POST['new_status'] ?? 'paused' ) );
+			if ( $oid > 0 && in_array( $nst, array( 'active', 'paused', 'expired' ), true ) ) {
+				$wpdb->update(
+					$t['offers'],
+					array( 'status' => $nst, 'updated_at' => current_time( 'mysql' ) ),
+					array( 'id' => $oid ),
+					array( '%s', '%s' ),
+					array( '%d' )
+				);
+				set_transient( 'kojaqom_admin_notice', 'وضعیت تخفیف زمان‌دار بروزرسانی شد.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-campaigns#kq-admin-offers' ) );
+			exit;
+		}
+
+		if ( 'delete_offer' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_campaigns' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_delete_offer_nonce' );
+			$oid = absint( $_POST['offer_id'] ?? 0 );
+			if ( $oid > 0 ) {
+				$wpdb->delete( $t['offers'], array( 'id' => $oid ), array( '%d' ) );
+				set_transient( 'kojaqom_admin_notice', 'تخفیف زمان‌دار حذف شد.', 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-campaigns#kq-admin-offers' ) );
 			exit;
 		}
 	}
@@ -1497,8 +1963,20 @@ function kojaqom_admin_render_leads(): void {
 						</td>
 						<td>
 							<strong><?php echo esc_html( $lead->business_name ); ?></strong>
+							<?php if ( 'online_business' === (string) $lead->place_type ) : ?>
+								<span style="display:inline-block;padding:1px 6px;border-radius:6px;background:#e0e7ff;color:#3730a3;font-size:11px;font-weight:700;margin-right:4px;">کسب‌وکار آنلاین</span>
+							<?php endif; ?>
 							<div><?php echo esc_html( $lead->owner_name ); ?></div>
 							<small><?php echo esc_html( $lead->address ); ?></small>
+							<?php if ( ! empty( $lead->delivery_scope ) || ! empty( $lead->website ) || ! empty( $lead->instagram ) || ! empty( $lead->eitaa ) || ! empty( $lead->telegram ) ) : ?>
+								<div style="margin-top:4px;font-size:11px;color:#475569;display:flex;flex-wrap:wrap;gap:6px;">
+									<?php if ( ! empty( $lead->delivery_scope ) ) : ?><span><?php echo esc_html( kojaqom_label( 'delivery_scope', (string) $lead->delivery_scope ) ); ?></span><?php endif; ?>
+									<?php if ( ! empty( $lead->website ) ) : ?><span dir="ltr">🌐 <?php echo esc_html( (string) $lead->website ); ?></span><?php endif; ?>
+									<?php if ( ! empty( $lead->instagram ) ) : ?><span dir="ltr">IG: @<?php echo esc_html( ltrim( (string) $lead->instagram, '@' ) ); ?></span><?php endif; ?>
+									<?php if ( ! empty( $lead->eitaa ) ) : ?><span dir="ltr">Eitaa: @<?php echo esc_html( ltrim( (string) $lead->eitaa, '@' ) ); ?></span><?php endif; ?>
+									<?php if ( ! empty( $lead->telegram ) ) : ?><span dir="ltr">TG: @<?php echo esc_html( ltrim( (string) $lead->telegram, '@' ) ); ?></span><?php endif; ?>
+								</div>
+							<?php endif; ?>
 						</td>
 						<td>
 							<div dir="ltr"><?php echo esc_html( $lead->phone ); ?></div>
@@ -1583,19 +2061,35 @@ function kojaqom_admin_render_owners(): void {
 	}
 	global $wpdb;
 	$t        = kojaqom_get_tables();
-	$search   = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
-	$paged    = max( 1, absint( $_GET['paged'] ?? 1 ) );
-	$per_page = 20;
-	$offset   = ( $paged - 1 ) * $per_page;
+	$search       = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
+	$only_blocked = ! empty( $_GET['blocked'] );
+	$paged        = max( 1, absint( $_GET['paged'] ?? 1 ) );
+	$per_page     = 20;
+	$offset       = ( $paged - 1 ) * $per_page;
+	$blocked_cnt  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['owners']} WHERE is_blocked = 1" );
 
-	if ( '' !== $search ) {
-		$like   = '%' . $wpdb->esc_like( $search ) . '%';
-		$total  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t['owners']} WHERE name LIKE %s OR brand_name LIKE %s OR phone LIKE %s", $like, $like, $like ) );
-		$owners = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['owners']} WHERE name LIKE %s OR brand_name LIKE %s OR phone LIKE %s ORDER BY id DESC LIMIT %d OFFSET %d", $like, $like, $like, $per_page, $offset ) );
-	} else {
-		$total  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['owners']}" );
-		$owners = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['owners']} ORDER BY id DESC LIMIT %d OFFSET %d", $per_page, $offset ) );
+	$o_where  = array( '1=1' );
+	$o_params = array();
+	if ( $only_blocked ) {
+		$o_where[] = 'is_blocked = 1';
 	}
+	if ( '' !== $search ) {
+		$like      = '%' . $wpdb->esc_like( $search ) . '%';
+		$o_where[] = '(name LIKE %s OR brand_name LIKE %s OR phone LIKE %s)';
+		$o_params[] = $like;
+		$o_params[] = $like;
+		$o_params[] = $like;
+	}
+	$o_where_sql = implode( ' AND ', $o_where );
+	$total       = empty( $o_params )
+		? (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['owners']} WHERE {$o_where_sql}" )
+		: (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$t['owners']} WHERE {$o_where_sql}", ...$o_params ) );
+	$owners      = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT * FROM {$t['owners']} WHERE {$o_where_sql} ORDER BY is_blocked DESC, id DESC LIMIT %d OFFSET %d",
+			...array_merge( $o_params, array( $per_page, $offset ) )
+		)
+	);
 
 	$total_pages  = max( 1, (int) ceil( $total / $per_page ) );
 	$b_search     = isset( $_GET['bs'] ) ? sanitize_text_field( wp_unslash( $_GET['bs'] ) ) : '';
@@ -1610,12 +2104,82 @@ function kojaqom_admin_render_owners(): void {
 		$b_total  = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['branches']}" );
 		$branches = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM {$t['branches']} ORDER BY id DESC LIMIT %d OFFSET %d", $b_pp, $b_offset ) );
 	}
-	$b_pages  = max( 1, (int) ceil( $b_total / $b_pp ) );
-	$wp_users = get_users( array( 'number' => 250, 'fields' => array( 'ID', 'display_name', 'user_login' ) ) );
+	$b_pages    = max( 1, (int) ceil( $b_total / $b_pp ) );
+	$wp_users   = get_users( array( 'number' => 250, 'fields' => array( 'ID', 'display_name', 'user_login' ) ) );
+	$wp_u_map   = array();
+	foreach ( $wp_users as $wu ) {
+		$wp_u_map[ (int) $wu->ID ] = (string) $wu->user_login;
+	}
+	$all_owners_opt = (array) $wpdb->get_results( "SELECT id, name, brand_name, phone, wp_user_id FROM {$t['owners']} ORDER BY id DESC LIMIT 400" );
+	$all_places_adm = get_posts(
+		array(
+			'post_type'      => 'kojaqom_place',
+			'post_status'    => array( 'publish', 'pending', 'draft' ),
+			'posts_per_page' => 500,
+			'orderby'        => 'title',
+			'order'          => 'ASC',
+		)
+	);
+	$unassigned_places = array();
+	$places_by_owner   = array();
+	foreach ( $all_places_adm as $pl_adm ) {
+		$p_oid = (int) get_post_meta( $pl_adm->ID, '_kojaqom_owner_id', true );
+		if ( $p_oid <= 0 ) {
+			$unassigned_places[] = $pl_adm;
+		} else {
+			if ( ! isset( $places_by_owner[ $p_oid ] ) ) {
+				$places_by_owner[ $p_oid ] = array();
+			}
+			$places_by_owner[ $p_oid ][] = $pl_adm;
+		}
+	}
 	?>
 	<div class="wrap">
 		<h1>صاحبان کسب‌وکار و مدیریت شعب</h1>
 		<?php kojaqom_admin_show_notice(); ?>
+
+		<?php if ( ! empty( $unassigned_places ) ) : ?>
+			<div class="card" style="max-width:960px;margin-bottom:20px;border-right:4px solid #0f766e;">
+				<h2>اتصال بعدی پنل مالک به کسب‌وکارهای ثبت‌شده توسط ادمین (<?php echo esc_html( number_format_i18n( count( $unassigned_places ) ) ); ?> مورد بدون پنل)</h2>
+				<p class="description">کسب‌وکارهایی که قبلاً توسط ادمین ثبت شده‌اند و هنوز صاحب کسب‌وکار یا پنل متصل ندارند، در فهرست زیر هستند. هر زمان مالک آن کسب‌وکار درخواست پنل داد، می‌توانید به یک پرونده مالک موجود متصل کنید یا فوراً پرونده و حساب پنل جدید بسازید.</p>
+				<form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;align-items:end;margin-top:10px;">
+					<?php wp_nonce_field( 'kojaqom_attach_place_nonce' ); ?>
+					<input type="hidden" name="kojaqom_admin_action" value="attach_place_to_owner" />
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">۱. انتخاب کسب‌وکار بدون مالک *</label>
+						<select name="place_id" required style="width:100%;">
+							<option value="">— انتخاب کسب‌وکار —</option>
+							<?php foreach ( $unassigned_places as $upl ) :
+								$u_on = 'online_business' === (string) get_post_meta( $upl->ID, '_kojaqom_place_type', true );
+								?>
+								<option value="<?php echo esc_attr( (string) $upl->ID ); ?>"><?php echo esc_html( get_the_title( $upl ) . ( $u_on ? ' (آنلاین)' : ' (حضوری)' ) ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">۲. اتصال به مالک موجود (اختیاری)</label>
+						<select name="owner_id" style="width:100%;">
+							<option value="0">— یا ایجاد مالک و پنل جدید در فیلدهای کناری —</option>
+							<?php foreach ( $all_owners_opt as $ao ) : ?>
+								<option value="<?php echo esc_attr( (string) $ao->id ); ?>"><?php echo esc_html( '#' . $ao->id . ' — ' . $ao->name . ( $ao->brand_name ? ' (' . $ao->brand_name . ')' : '' ) . ' — ' . $ao->phone ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">یا نام مالک جدید</label>
+						<input type="text" name="new_owner_name" placeholder="مثلاً: علی محمدی" style="width:100%;" />
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">شماره موبایل مالک جدید</label>
+						<input type="text" name="new_owner_phone" dir="ltr" placeholder="0912xxxxxxx" style="width:100%;" />
+					</div>
+					<div>
+						<label style="display:block;margin-bottom:6px;"><input type="checkbox" name="auto_provision_portal" value="1" checked /> در صورت نبودن حساب پنل، خودکار ساخته شود</label>
+						<button type="submit" class="button button-primary">اتصال کسب‌وکار به پنل مالک</button>
+					</div>
+				</form>
+			</div>
+		<?php endif; ?>
 
 		<div class="card" style="max-width:820px;margin-bottom:20px;">
 			<h2>افزودن پرونده صاحب کسب‌وکار جدید</h2>
@@ -1650,62 +2214,173 @@ function kojaqom_admin_render_owners(): void {
 			</form>
 		</div>
 
-		<form method="get" style="display:flex;gap:8px;align-items:center;margin:14px 0;">
+		<form method="get" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0;">
 			<input type="hidden" name="page" value="kojaqom-crm-owners" />
 			<input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="جستجوی مالک، برند یا شماره تلفن..." class="regular-text" />
 			<button type="submit" class="button">جستجو</button>
+			<a class="button <?php echo ! $only_blocked ? 'button-primary' : ''; ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-owners' ) ); ?>">همه مالکان</a>
+			<a class="button <?php echo $only_blocked ? 'button-primary' : ''; ?>" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-owners&blocked=1' ) ); ?>" style="<?php echo $blocked_cnt > 0 && ! $only_blocked ? 'color:#b91c1c;border-color:#fca5a5;' : ''; ?>">کسب‌وکارهای مسدودشده (<?php echo esc_html( number_format_i18n( $blocked_cnt ) ); ?>)</a>
 			<span style="margin-right:auto;color:#64748b;">مجموع: <?php echo esc_html( number_format_i18n( $total ) ); ?> مالک</span>
 		</form>
 
 		<h2>فهرست صاحبان کسب‌وکار</h2>
 		<table class="wp-list-table widefat fixed striped" style="margin-bottom:24px;">
-			<thead><tr><th style="width:50px;">#</th><th style="width:210px;">مالک و برند</th><th>وضعیت، پکیج و ویرایش پرونده</th><th style="width:80px;">حذف</th></tr></thead>
+			<thead><tr><th style="width:50px;">#</th><th style="width:210px;">مالک و برند</th><th>وضعیت، کسب‌وکارهای متصل، پکیج و پنل</th><th style="width:80px;">حذف</th></tr></thead>
 			<tbody>
 				<?php foreach ( (array) $owners as $o ) :
-					$exp_date = $o->plan_expires_at ? substr( (string) $o->plan_expires_at, 0, 10 ) : '';
+					$exp_date    = $o->plan_expires_at ? substr( (string) $o->plan_expires_at, 0, 10 ) : '';
+					$o_places    = $places_by_owner[ (int) $o->id ] ?? array();
+					$o_wp_id     = (int) ( $o->wp_user_id ?? 0 );
+					$o_wp_login  = $o_wp_id > 0 ? ( $wp_u_map[ $o_wp_id ] ?? ( 'کاربر #' . $o_wp_id ) ) : '';
+					$o_blocked   = ! empty( $o->is_blocked );
+					$o_v_note    = trim( (string) ( $o->internal_violation_note ?? '' ) );
+					$o_pub_msg   = trim( (string) ( $o->public_block_notice ?? '' ) );
+					$o_blk_by    = ! empty( $o->blocked_by ) ? ( $wp_u_map[ (int) $o->blocked_by ] ?? ( 'ادمین #' . (int) $o->blocked_by ) ) : '';
 					?>
-					<tr>
+					<tr style="<?php echo $o_blocked ? 'background:#fef2f2;' : ''; ?>">
 						<td>#<?php echo esc_html( (string) $o->id ); ?></td>
 						<td>
 							<strong><?php echo esc_html( $o->name ); ?></strong>
 							<?php if ( $o->brand_name ) : ?><div><small><?php echo esc_html( $o->brand_name ); ?></small></div><?php endif; ?>
 							<div dir="ltr"><small><?php echo esc_html( $o->phone ); ?></small></div>
+							<?php if ( $o_blocked ) : ?>
+								<div style="margin-top:4px;"><span style="display:inline-block;padding:2px 7px;border-radius:6px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;">🚫 مسدود (پنل قفل / تیکت باز)</span></div>
+							<?php endif; ?>
 						</td>
 						<td>
 							<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;">
 								<span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#f0fdfa;color:#0f766e;font-weight:600;font-size:12px;"><?php echo esc_html( kojaqom_label( 'plan', (string) $o->plan_type ) ); ?></span>
 								<?php if ( $o->plan_expires_at ) : ?><small>انقضا: <?php echo esc_html( kojaqom_jdate( (string) $o->plan_expires_at ) ); ?></small><?php endif; ?>
 								<small><?php echo ! empty( $o->verified ) ? '✓ تاییدشده' : 'در انتظار تایید'; ?></small>
-								<small>• <?php echo ( ! isset( $o->portal_enabled ) || ! empty( $o->portal_enabled ) ) ? 'پرتال فعال' : 'پرتال غیرفعال'; ?></small>
+								<?php if ( $o_blocked ) : ?>
+									<small style="color:#b91c1c;font-weight:700;">• پنل قفل به دلیل تخلف (بخش تیکت باز است)</small>
+								<?php elseif ( $o_wp_id > 0 && ( ! isset( $o->portal_enabled ) || ! empty( $o->portal_enabled ) ) ) : ?>
+									<small style="color:#0f766e;font-weight:600;">• پنل متصل (<?php echo esc_html( $o_wp_login ); ?>)</small>
+								<?php else : ?>
+									<small style="color:#b45309;font-weight:600;">• بدون حساب پنل فعال</small>
+									<form method="post" style="display:inline;">
+										<?php wp_nonce_field( 'kojaqom_provision_owner_portal_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="provision_owner_portal" />
+										<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+										<button type="submit" class="button button-small button-primary">ساخت و فعال‌سازی پنل</button>
+									</form>
+								<?php endif; ?>
 							</div>
-							<details>
-								<summary style="cursor:pointer;color:#0f766e;font-size:12px;font-weight:600;">ویرایش کامل پرونده، پکیج و پرتال ▾</summary>
-								<form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;align-items:center;margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-									<?php wp_nonce_field( 'kojaqom_update_owner_nonce' ); ?>
-									<input type="hidden" name="kojaqom_admin_action" value="update_owner" />
-									<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
-									<input type="text" name="name" value="<?php echo esc_attr( (string) $o->name ); ?>" placeholder="نام مالک" title="نام مالک" />
-									<input type="text" name="brand_name" value="<?php echo esc_attr( (string) $o->brand_name ); ?>" placeholder="نام برند" title="نام برند" />
-									<input type="text" name="phone" dir="ltr" value="<?php echo esc_attr( (string) $o->phone ); ?>" placeholder="تلفن" title="شماره تماس" />
-									<input type="email" name="email" dir="ltr" value="<?php echo esc_attr( (string) $o->email ); ?>" placeholder="ایمیل" title="ایمیل" />
-									<select name="plan_type" title="پکیج (روی مکان‌های متصل همگام می‌شود)">
-										<option value="free" <?php selected( $o->plan_type, 'free' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'free' ) ); ?></option>
-										<option value="featured" <?php selected( $o->plan_type, 'featured' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'featured' ) ); ?></option>
-										<option value="vip" <?php selected( $o->plan_type, 'vip' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'vip' ) ); ?></option>
-									</select>
-									<input type="date" name="plan_expires_at" value="<?php echo esc_attr( $exp_date ); ?>" title="تاریخ انقضای پکیج" />
-									<select name="wp_user_id" title="کاربر وردپرس متصل">
-										<option value="0">— کاربر WP —</option>
-										<?php foreach ( $wp_users as $u ) : ?>
-											<option value="<?php echo esc_attr( (string) $u->ID ); ?>" <?php selected( (int) $o->wp_user_id, (int) $u->ID ); ?>><?php echo esc_html( $u->user_login ); ?></option>
-										<?php endforeach; ?>
-									</select>
-									<input type="text" name="notes" value="<?php echo esc_attr( (string) ( $o->notes ?? '' ) ); ?>" placeholder="یادداشت داخلی CRM" title="یادداشت داخلی CRM" />
-									<label><input type="checkbox" name="verified" value="1" <?php checked( ! empty( $o->verified ) ); ?> /> تاییدشده</label>
-									<label><input type="checkbox" name="portal_enabled" value="1" <?php checked( ! isset( $o->portal_enabled ) || ! empty( $o->portal_enabled ) ); ?> /> پرتال فعال</label>
-									<button type="submit" class="button button-small button-primary">ذخیره تغییرات</button>
-								</form>
-							</details>
+
+							<?php if ( $o_blocked || '' !== $o_v_note ) : ?>
+								<div style="margin:6px 0 8px;padding:8px 10px;background:#fff1f2;border:1px solid #fecdd3;border-right:4px solid #dc2626;border-radius:6px;">
+									<div style="font-weight:700;color:#991b1b;font-size:12px;">
+										🔒 پیام محرمانه تخلف (فقط قابل مشاهده برای ادمین‌ها و اپراتورها — به مالک نمایش داده نمی‌شود)
+										<?php if ( '' !== $o_blk_by || ! empty( $o->blocked_at ) ) : ?>
+											<span style="font-weight:400;color:#7f1d1d;">
+												— ثبت توسط <?php echo esc_html( $o_blk_by ?: 'مدیریت' ); ?>
+												<?php if ( ! empty( $o->blocked_at ) ) : ?>
+													در <?php echo esc_html( kojaqom_jdate( (string) $o->blocked_at, true ) ); ?>
+												<?php endif; ?>
+											</span>
+										<?php endif; ?>
+									</div>
+									<div style="margin-top:4px;font-size:12.5px;color:#450a0a;white-space:pre-line;"><?php echo esc_html( '' !== $o_v_note ? $o_v_note : 'دلیل تخلف محرمانه‌ای ثبت نشده است.' ); ?></div>
+								</div>
+							<?php endif; ?>
+
+							<?php if ( ! empty( $o_places ) ) : ?>
+								<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+									<?php foreach ( $o_places as $opl ) : ?>
+										<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+											<a href="<?php echo esc_url( get_edit_post_link( $opl->ID ) ?: '#' ); ?>"><?php echo esc_html( get_the_title( $opl ) ); ?></a>
+											<form method="post" style="display:inline;margin:0;" onsubmit="return confirm('اتصال این کسب‌وکار از مالک جدا شود؟');">
+												<?php wp_nonce_field( 'kojaqom_detach_place_nonce' ); ?>
+												<input type="hidden" name="kojaqom_admin_action" value="detach_place_from_owner" />
+												<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $opl->ID ); ?>" />
+												<button type="submit" title="قطع اتصال" style="border:none;background:none;color:#dc2626;cursor:pointer;padding:0 2px;font-weight:700;">×</button>
+											</form>
+										</span>
+									<?php endforeach; ?>
+								</div>
+							<?php else : ?>
+								<div style="margin-bottom:6px;"><small style="color:#64748b;">هنوز کسب‌وکاری به این پرونده متصل نشده است.</small></div>
+							<?php endif; ?>
+
+							<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;">
+								<details style="flex:1 1 320px;">
+									<summary style="cursor:pointer;color:#0f766e;font-size:12px;font-weight:600;">ویرایش پرونده، اتصال کسب‌وکار و تنظیمات پنل ▾</summary>
+									<form method="post" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;align-items:center;margin-top:8px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+										<?php wp_nonce_field( 'kojaqom_update_owner_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="update_owner" />
+										<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+										<input type="text" name="name" value="<?php echo esc_attr( (string) $o->name ); ?>" placeholder="نام مالک" title="نام مالک" />
+										<input type="text" name="brand_name" value="<?php echo esc_attr( (string) $o->brand_name ); ?>" placeholder="نام برند" title="نام برند" />
+										<input type="text" name="phone" dir="ltr" value="<?php echo esc_attr( (string) $o->phone ); ?>" placeholder="تلفن" title="شماره تماس" />
+										<input type="email" name="email" dir="ltr" value="<?php echo esc_attr( (string) $o->email ); ?>" placeholder="ایمیل" title="ایمیل" />
+										<select name="plan_type" title="پکیج (روی مکان‌های متصل همگام می‌شود)">
+											<option value="free" <?php selected( $o->plan_type, 'free' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'free' ) ); ?></option>
+											<option value="featured" <?php selected( $o->plan_type, 'featured' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'featured' ) ); ?></option>
+											<option value="vip" <?php selected( $o->plan_type, 'vip' ); ?>><?php echo esc_html( kojaqom_label( 'plan', 'vip' ) ); ?></option>
+										</select>
+										<input type="date" name="plan_expires_at" value="<?php echo esc_attr( $exp_date ); ?>" title="تاریخ انقضای پکیج" />
+										<select name="wp_user_id" title="کاربر وردپرس متصل">
+											<option value="0">— کاربر WP —</option>
+											<?php foreach ( $wp_users as $u ) : ?>
+												<option value="<?php echo esc_attr( (string) $u->ID ); ?>" <?php selected( (int) $o->wp_user_id, (int) $u->ID ); ?>><?php echo esc_html( $u->user_login ); ?></option>
+											<?php endforeach; ?>
+										</select>
+										<input type="text" name="notes" value="<?php echo esc_attr( (string) ( $o->notes ?? '' ) ); ?>" placeholder="یادداشت داخلی CRM" title="یادداشت داخلی CRM" />
+										<label><input type="checkbox" name="verified" value="1" <?php checked( ! empty( $o->verified ) ); ?> /> تاییدشده</label>
+										<label><input type="checkbox" name="portal_enabled" value="1" <?php checked( ! isset( $o->portal_enabled ) || ! empty( $o->portal_enabled ) ); ?> /> پرتال فعال</label>
+										<button type="submit" class="button button-small button-primary">ذخیره تغییرات</button>
+									</form>
+
+									<form method="post" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px 10px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;">
+										<?php wp_nonce_field( 'kojaqom_attach_place_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="attach_place_to_owner" />
+										<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+										<input type="hidden" name="auto_provision_portal" value="1" />
+										<strong style="font-size:12px;">اتصال کسب‌وکار موجود به این مالک:</strong>
+										<select name="place_id" required style="max-width:280px;">
+											<option value="">— انتخاب کسب‌وکار —</option>
+											<?php foreach ( $all_places_adm as $pl_opt ) :
+												$po = (int) get_post_meta( $pl_opt->ID, '_kojaqom_owner_id', true );
+												if ( $po === (int) $o->id ) {
+													continue;
+												}
+												?>
+												<option value="<?php echo esc_attr( (string) $pl_opt->ID ); ?>"><?php echo esc_html( get_the_title( $pl_opt ) . ( 0 === $po ? ' [بدون مالک]' : ' [مالک #' . $po . ']' ) ); ?></option>
+											<?php endforeach; ?>
+										</select>
+										<button type="submit" class="button button-small">اتصال به این مالک</button>
+									</form>
+								</details>
+
+								<details style="flex:1 1 300px;">
+									<summary style="cursor:pointer;color:#b91c1c;font-size:12px;font-weight:700;">
+										<?php echo $o_blocked ? '🔓 رفع مسدودیت / ویرایش پیام محرمانه تخلف ▾' : '🚫 بلاک کردن کسب‌وکار متخلف و ثبت پیام محرمانه ▾'; ?>
+									</summary>
+									<form method="post" style="margin-top:8px;padding:10px;background:#fff1f2;border:1px solid #fecdd3;border-radius:6px;">
+										<?php wp_nonce_field( 'kojaqom_block_owner_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="block_owner" />
+										<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+										<label style="display:block;font-weight:600;font-size:12px;color:#991b1b;margin-bottom:4px;">پیام محرمانه دلیل تخلف (فقط برای ادمین‌ها و اپراتورها — هرگز به مالک نشان داده نمی‌شود):</label>
+										<textarea name="internal_violation_note" rows="3" style="width:100%;margin-bottom:6px;" placeholder="شرح تخلف، گزارش مشتری، شماره پرونده یا دستورالعمل داخلی برای اپراتورهای پشتیبانی..."><?php echo esc_textarea( $o_v_note ); ?></textarea>
+										<label style="display:block;font-weight:600;font-size:12px;color:#334155;margin-bottom:4px;">پیام عمومی داخل پنل قفل‌شده مالک (اختیاری — غیرمحرمانه):</label>
+										<input type="text" name="public_block_notice" style="width:100%;margin-bottom:8px;" value="<?php echo esc_attr( $o_pub_msg ); ?>" placeholder="خالی = پیام استاندارد قفل پنل و راهنمای ارسال تیکت" />
+										<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+											<button type="submit" class="button button-small" style="background:#dc2626;border-color:#b91c1c;color:#fff;">
+												<?php echo $o_blocked ? 'بروزرسانی پیام محرمانه و حفظ مسدودیت' : '🚫 بلاک کسب‌وکار و قفل پنل (تیکت باز)'; ?>
+											</button>
+										</div>
+									</form>
+									<?php if ( $o_blocked ) : ?>
+										<form method="post" style="margin-top:6px;padding:8px 10px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+											<?php wp_nonce_field( 'kojaqom_unblock_owner_nonce' ); ?>
+											<input type="hidden" name="kojaqom_admin_action" value="unblock_owner" />
+											<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+											<label style="font-size:12px;"><input type="checkbox" name="keep_internal_note" value="1" checked /> حفظ سابقه پیام محرمانه برای اپراتورها</label>
+											<button type="submit" class="button button-small button-primary">🔓 رفع مسدودیت و بازگشایی پنل</button>
+										</form>
+									<?php endif; ?>
+								</details>
+							</div>
 						</td>
 						<td>
 							<form method="post" onsubmit="return confirm('با حذف این مالک، ارجاع مکان‌ها، شعب و کمپین‌های مرتبط نیز پاک‌سازی می‌شود. ادامه می‌دهید؟');">
@@ -1803,6 +2478,7 @@ function kojaqom_admin_render_tickets(): void {
 	$t             = kojaqom_get_tables();
 	$search        = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
 	$status_filter = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : '';
+	$cat_filter    = isset( $_GET['category'] ) ? sanitize_key( wp_unslash( $_GET['category'] ) ) : '';
 	$paged         = max( 1, absint( $_GET['paged'] ?? 1 ) );
 	$per_page      = 20;
 	$offset        = ( $paged - 1 ) * $per_page;
@@ -1819,6 +2495,10 @@ function kojaqom_admin_render_tickets(): void {
 		$where_parts[] = 'status = %s';
 		$params[]      = $status_filter;
 	}
+	if ( in_array( $cat_filter, array( 'violation_report', 'user_support', 'unblock_appeal', 'content_edit', 'blog_link_request', 'claim_ownership', 'billing', 'event_request', 'technical' ), true ) ) {
+		$where_parts[] = 'category = %s';
+		$params[]      = $cat_filter;
+	}
 	$where_sql   = implode( ' AND ', $where_parts );
 	$count_sql   = "SELECT COUNT(*) FROM {$t['tickets']} WHERE {$where_sql}";
 	$total       = empty( $params ) ? (int) $wpdb->get_var( $count_sql ) : (int) $wpdb->get_var( $wpdb->prepare( $count_sql, ...$params ) );
@@ -1834,7 +2514,21 @@ function kojaqom_admin_render_tickets(): void {
 		<h1>تیکت‌های اصناف و گزارش‌های اصلاح اطلاعات</h1>
 		<?php kojaqom_admin_show_notice(); ?>
 
-		<?php if ( $active_tk ) : ?>
+		<?php if ( $active_tk ) :
+			$tk_owner_obj = ! empty( $active_tk->owner_id ) && function_exists( 'kojaqom_get_owner_by_id' )
+				? kojaqom_get_owner_by_id( (int) $active_tk->owner_id )
+				: null;
+			$tk_blk_info  = ! empty( $active_tk->place_id ) && function_exists( 'kojaqom_get_place_confidential_block_info' )
+				? kojaqom_get_place_confidential_block_info( (int) $active_tk->place_id )
+				: null;
+			$tk_is_blk    = ( $tk_owner_obj && ! empty( $tk_owner_obj->is_blocked ) ) || ( null !== $tk_blk_info );
+			$tk_conf_note = '';
+			if ( $tk_owner_obj && '' !== trim( (string) ( $tk_owner_obj->internal_violation_note ?? '' ) ) ) {
+				$tk_conf_note = trim( (string) $tk_owner_obj->internal_violation_note );
+			} elseif ( $tk_blk_info && '' !== trim( (string) ( $tk_blk_info['note'] ?? '' ) ) ) {
+				$tk_conf_note = trim( (string) $tk_blk_info['note'] );
+			}
+			?>
 			<div class="card" style="max-width:860px;margin-bottom:20px;">
 				<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
 					<h2 style="margin:0;">گفتگوی تیکت #<?php echo esc_html( (string) $active_tk->id ); ?> — <?php echo esc_html( $active_tk->subject ); ?></h2>
@@ -1845,11 +2539,61 @@ function kojaqom_admin_render_tickets(): void {
 						</div>
 					<?php endif; ?>
 				</div>
-				<?php foreach ( (array) $messages as $m ) : ?>
+
+				<?php if ( $tk_is_blk || '' !== $tk_conf_note ) : ?>
+					<div style="margin:12px 0;padding:12px 14px;background:#fff1f2;border:1px solid #fecdd3;border-right:4px solid #dc2626;border-radius:8px;">
+						<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+							<strong style="color:#991b1b;">
+								🔒 <?php echo $tk_is_blk ? 'هشدار محرمانه: این کسب‌وکار مسدود (بلاک) است' : 'سابقه پیام محرمانه تخلف'; ?> (فقط قابل مشاهده برای ادمین‌ها و اپراتورها)
+							</strong>
+							<?php if ( $tk_owner_obj && ! empty( $tk_owner_obj->is_blocked ) && current_user_can( 'kojaqom_manage_owners' ) ) : ?>
+								<form method="post" style="display:inline-flex;gap:6px;align-items:center;margin:0;">
+									<?php wp_nonce_field( 'kojaqom_unblock_owner_nonce' ); ?>
+									<input type="hidden" name="kojaqom_admin_action" value="unblock_owner" />
+									<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $tk_owner_obj->id ); ?>" />
+									<input type="hidden" name="redirect_ticket_id" value="<?php echo esc_attr( (string) $active_tk->id ); ?>" />
+									<input type="hidden" name="keep_internal_note" value="1" />
+									<button type="submit" class="button button-small button-primary">🔓 رفع مسدودیت و بازگشایی پنل</button>
+								</form>
+							<?php endif; ?>
+						</div>
+						<p style="margin:6px 0 0;color:#450a0a;white-space:pre-line;"><?php echo esc_html( '' !== $tk_conf_note ? $tk_conf_note : 'پیام محرمانه‌ای ثبت نشده است.' ); ?></p>
+					</div>
+				<?php endif; ?>
+				<?php
+				$rep_uid  = ! empty( $active_tk->reporter_user_id ) ? (int) $active_tk->reporter_user_id : 0;
+				$rep_user = $rep_uid > 0 ? get_userdata( $rep_uid ) : null;
+				if ( 'violation_report' === (string) $active_tk->category && ! empty( $active_tk->place_id ) ) :
+					?>
+					<div style="margin:12px 0;padding:12px 14px;background:#fff7ed;border:1px solid #fed7aa;border-right:4px solid #ea580c;border-radius:8px;">
+						<strong style="color:#9a3412;">⚠ گزارش تخلف ارسال‌شده توسط کاربر عادی (محرمانه — برای صاحب کسب‌وکار نمایش داده نمی‌شود)</strong>
+						<p style="margin:6px 0 0;font-size:13px;color:#431407;">
+							کسب‌وکار گزارش‌شده: <strong><?php echo esc_html( get_the_title( (int) $active_tk->place_id ) ); ?></strong>
+							<?php if ( $rep_user instanceof WP_User ) : ?>
+								— گزارش‌دهنده: <strong><?php echo esc_html( $rep_user->display_name ); ?></strong> (<?php echo esc_html( $rep_user->user_email ); ?>)
+							<?php endif; ?>
+						</p>
+						<?php if ( ! $tk_is_blk && current_user_can( 'kojaqom_manage_owners' ) ) : ?>
+							<form method="post" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+								<?php wp_nonce_field( 'kojaqom_block_place_from_ticket_nonce' ); ?>
+								<input type="hidden" name="kojaqom_admin_action" value="block_place_from_ticket" />
+								<input type="hidden" name="ticket_id" value="<?php echo esc_attr( (string) $active_tk->id ); ?>" />
+								<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $active_tk->place_id ); ?>" />
+								<input type="text" name="internal_violation_note" class="regular-text" required placeholder="پیام محرمانه تخلف برای ادمین‌ها و اپراتورها *" value="<?php echo esc_attr( 'بر اساس تیکت گزارش تخلف #' . $active_tk->id . ': ' . $active_tk->subject ); ?>" />
+								<input type="text" name="public_block_notice" class="regular-text" placeholder="پیام عمومی قفل پنل (اختیاری)" />
+								<button type="submit" class="button" style="background:#dc2626;border-color:#b91c1c;color:#fff;">🚫 مسدود کردن کسب‌وکار و قفل پنل</button>
+							</form>
+						<?php endif; ?>
+					</div>
+				<?php endif; ?>
+
+				<?php foreach ( (array) $messages as $m ) :
+					$sender_role_lbl = 'admin' === $m->sender_role ? 'پشتیبانی کجاقم' : ( 'user' === $m->sender_role ? 'کاربر عادی (گزارش‌دهنده)' : 'کاربر / مالک' );
+					?>
 					<div style="padding:10px 12px;margin:8px 0;border-radius:8px;background:<?php echo 'admin' === $m->sender_role ? '#f0fdfa' : '#f8fafc'; ?>;border:1px solid #e2e8f0;">
 						<strong><?php echo esc_html( $m->sender_name ); ?></strong>
-						<small>(<?php echo 'admin' === $m->sender_role ? 'پشتیبانی کجاقم' : 'کاربر / مالک'; ?> — <?php echo esc_html( kojaqom_jdate( (string) $m->created_at, true ) ); ?>)</small>
-						<p style="margin:6px 0 0;"><?php echo esc_html( $m->body ); ?></p>
+						<small>(<?php echo esc_html( $sender_role_lbl ); ?> — <?php echo esc_html( kojaqom_jdate( (string) $m->created_at, true ) ); ?>)</small>
+						<p style="margin:6px 0 0;white-space:pre-line;"><?php echo esc_html( $m->body ); ?></p>
 					</div>
 				<?php endforeach; ?>
 
@@ -1876,6 +2620,70 @@ function kojaqom_admin_render_tickets(): void {
 							<input type="text" name="claim_phone" dir="ltr" required value="<?php echo esc_attr( $parsed_phone ); ?>" placeholder="شماره تماس *" />
 							<input type="text" name="claim_brand_name" value="<?php echo esc_attr( get_the_title( (int) $active_tk->place_id ) ); ?>" placeholder="نام برند" />
 							<button type="submit" class="button button-primary">تایید مالکیت و اتصال خودکار</button>
+						</form>
+					</div>
+				<?php endif; ?>
+
+				<?php
+				$tk_all_body = '';
+				foreach ( (array) $messages as $m_scan ) {
+					$tk_all_body .= "\n" . (string) $m_scan->body;
+				}
+				$tk_blog_res  = function_exists( 'kojaqom_resolve_internal_blog_ids_from_text' )
+					? kojaqom_resolve_internal_blog_ids_from_text( $tk_all_body )
+					: array( 'urls' => array(), 'post_ids' => array() );
+				$is_blog_tk   = 'blog_link_request' === (string) $active_tk->category || ! empty( $tk_blog_res['post_ids'] );
+				if ( $is_blog_tk ) :
+					$owner_places_for_tk = array();
+					if ( ! empty( $active_tk->owner_id ) ) {
+						$owner_places_for_tk = get_posts(
+							array(
+								'post_type'      => 'kojaqom_place',
+								'post_status'    => array( 'publish', 'pending' ),
+								'posts_per_page' => 50,
+								'meta_query'     => array( array( 'key' => '_kojaqom_owner_id', 'value' => (int) $active_tk->owner_id ) ),
+							)
+						);
+					}
+					?>
+					<div style="margin:14px 0;padding:12px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
+						<h3 style="margin:0 0 6px;color:#1d4ed8;">اتصال یک‌کلیکی مطالب وبلاگ / مجله به صفحه کسب‌وکار</h3>
+						<?php if ( ! empty( $tk_blog_res['urls'] ) ) : ?>
+							<ul style="margin:6px 0 10px 16px;list-style:disc;">
+								<?php foreach ( $tk_blog_res['urls'] as $u_item ) :
+									$u_pid = function_exists( 'url_to_postid' ) ? (int) url_to_postid( $u_item ) : 0;
+									$u_ok  = $u_pid > 0 && 'publish' === get_post_status( $u_pid ) && in_array( get_post_type( $u_pid ), array( 'post', 'kojaqom_article' ), true );
+									?>
+									<li>
+										<a href="<?php echo esc_url( $u_item ); ?>" target="_blank" rel="noopener noreferrer" dir="ltr"><?php echo esc_html( $u_item ); ?></a>
+										<?php if ( $u_ok ) : ?>
+											<strong style="color:#0f766e;"> — ✓ شناسایی شد: <?php echo esc_html( get_the_title( $u_pid ) ); ?></strong>
+										<?php else : ?>
+											<small style="color:#b45309;"> (مطلب منتشرشده داخلی شناسایی نشد)</small>
+										<?php endif; ?>
+									</li>
+								<?php endforeach; ?>
+							</ul>
+						<?php else : ?>
+							<p class="description" style="margin:0 0 8px;">لینک معتبری در متن تیکت یافت نشد؛ می‌توانید لینک مطالب وبلاگ را در کادر زیر وارد کنید.</p>
+						<?php endif; ?>
+						<form method="post" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+							<?php wp_nonce_field( 'kojaqom_approve_blog_link_nonce' ); ?>
+							<input type="hidden" name="kojaqom_admin_action" value="approve_blog_link_ticket" />
+							<input type="hidden" name="ticket_id" value="<?php echo esc_attr( (string) $active_tk->id ); ?>" />
+							<?php if ( ! empty( $active_tk->place_id ) ) : ?>
+								<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $active_tk->place_id ); ?>" />
+								<span>مقصد: <strong><?php echo esc_html( get_the_title( (int) $active_tk->place_id ) ); ?></strong></span>
+							<?php elseif ( ! empty( $owner_places_for_tk ) ) : ?>
+								<select name="place_id" required>
+									<option value="">— انتخاب کسب‌وکار مقصد —</option>
+									<?php foreach ( $owner_places_for_tk as $op ) : ?>
+										<option value="<?php echo esc_attr( (string) $op->ID ); ?>"><?php echo esc_html( get_the_title( $op ) ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							<?php endif; ?>
+							<input type="text" name="extra_blog_urls" dir="ltr" class="regular-text" placeholder="لینک اضافه (اختیاری)" />
+							<button type="submit" class="button button-primary">اتصال خودکار لینک‌های وبلاگ به صفحه کسب‌وکار</button>
 						</form>
 					</div>
 				<?php endif; ?>
@@ -1909,8 +2717,19 @@ function kojaqom_admin_render_tickets(): void {
 				<option value="answered" <?php selected( $status_filter, 'answered' ); ?>>پاسخ داده‌شده</option>
 				<option value="closed" <?php selected( $status_filter, 'closed' ); ?>>بسته</option>
 			</select>
+			<select name="category">
+				<option value="">همه دسته‌بندی‌ها</option>
+				<option value="violation_report" <?php selected( $cat_filter, 'violation_report' ); ?>>⚠ گزارش تخلف کسب‌وکار (کاربر عادی)</option>
+				<option value="unblock_appeal" <?php selected( $cat_filter, 'unblock_appeal' ); ?>>درخواست رفع مسدودیت</option>
+				<option value="user_support" <?php selected( $cat_filter, 'user_support' ); ?>>تیکت پشتیبانی کاربر</option>
+				<option value="content_edit" <?php selected( $cat_filter, 'content_edit' ); ?>>ویرایش محتوا / اطلاعات</option>
+				<option value="blog_link_request" <?php selected( $cat_filter, 'blog_link_request' ); ?>>اتصال مطالب وبلاگ</option>
+				<option value="claim_ownership" <?php selected( $cat_filter, 'claim_ownership' ); ?>>ثبت مالکیت</option>
+				<option value="billing" <?php selected( $cat_filter, 'billing' ); ?>>مالی و ارتقای پکیج</option>
+				<option value="technical" <?php selected( $cat_filter, 'technical' ); ?>>پشتیبانی فنی</option>
+			</select>
 			<button type="submit" class="button">فیلتر</button>
-			<?php if ( '' !== $search || '' !== $status_filter ) : ?>
+			<?php if ( '' !== $search || '' !== $status_filter || '' !== $cat_filter ) : ?>
 				<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-tickets' ) ); ?>">حذف فیلتر</a>
 			<?php endif; ?>
 			<span style="margin-right:auto;color:#64748b;">مجموع: <?php echo esc_html( number_format_i18n( $total ) ); ?> تیکت</span>
@@ -1926,10 +2745,23 @@ function kojaqom_admin_render_tickets(): void {
 			<tbody>
 				<?php if ( empty( $tickets ) ) : ?>
 					<tr><td colspan="7">تیکتی با این فیلتر یافت نشد.</td></tr>
-				<?php else : foreach ( $tickets as $tk ) : ?>
-					<tr>
+				<?php else :
+					$tk_blocked_owner_ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT id FROM {$t['owners']} WHERE is_blocked = 1" ) );
+					foreach ( $tickets as $tk ) :
+						$tk_row_blocked = ! empty( $tk->owner_id ) && in_array( (int) $tk->owner_id, $tk_blocked_owner_ids, true );
+						$tk_row_viol    = 'violation_report' === (string) $tk->category;
+						?>
+					<tr style="<?php echo $tk_row_blocked ? 'background:#fef2f2;' : ( $tk_row_viol ? 'background:#fff7ed;' : '' ); ?>">
 						<td>#<?php echo esc_html( (string) $tk->id ); ?></td>
-						<td><strong><?php echo esc_html( $tk->subject ); ?></strong></td>
+						<td>
+							<strong><?php echo esc_html( $tk->subject ); ?></strong>
+							<?php if ( $tk_row_viol ) : ?>
+								<span style="display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;background:#ea580c;color:#fff;font-size:11px;font-weight:700;">⚠ گزارش تخلف کاربر</span>
+							<?php endif; ?>
+							<?php if ( $tk_row_blocked ) : ?>
+								<span style="display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;">🚫 کسب‌وکار مسدود</span>
+							<?php endif; ?>
+						</td>
 						<td><?php echo esc_html( kojaqom_label( 'ticket_category', (string) $tk->category ) ); ?></td>
 						<td><?php echo esc_html( kojaqom_label( 'ticket_priority', (string) $tk->priority ) ); ?></td>
 						<td><?php echo esc_html( kojaqom_label( 'ticket_status', (string) $tk->status ) ); ?></td>
@@ -1943,7 +2775,7 @@ function kojaqom_admin_render_tickets(): void {
 		<?php if ( $total_pages > 1 ) : ?>
 			<div class="tablenav"><div class="tablenav-pages">
 				<?php for ( $i = 1; $i <= $total_pages; $i++ ) :
-					$url = add_query_arg( array( 'page' => 'kojaqom-crm-tickets', 's' => $search, 'status' => $status_filter, 'paged' => $i ), admin_url( 'admin.php' ) );
+					$url = add_query_arg( array( 'page' => 'kojaqom-crm-tickets', 's' => $search, 'status' => $status_filter, 'category' => $cat_filter, 'paged' => $i ), admin_url( 'admin.php' ) );
 					?>
 					<a class="button <?php echo $i === $paged ? 'button-primary' : ''; ?>" href="<?php echo esc_url( $url ); ?>"><?php echo esc_html( kojaqom_fa_digits( (string) $i ) ); ?></a>
 				<?php endfor; ?>
@@ -2263,9 +3095,11 @@ function kojaqom_admin_render_campaigns(): void {
 					</td></tr>
 					<tr><th>نوع جایگاه و مدت (روز)</th><td>
 						<select name="slot_type">
-							<option value="map_pin_vip">پین طلایی نقشه (VIP)</option>
+							<option value="map_pin_vip">پین طلایی نقشه (VIP حضوری)</option>
 							<option value="homepage_featured">برگزیده صفحه نخست</option>
 							<option value="category_top">صدر دسته‌بندی</option>
+							<option value="online_featured">برگزیده کسب‌وکارهای آنلاین</option>
+							<option value="online_vip">جایگاه ویژه آنلاین (VIP)</option>
 						</select>
 						&nbsp;مدت: <input type="number" name="duration_days" value="30" min="1" max="365" style="width:75px;" /> روز
 						&nbsp;مبلغ (تومان): <input type="number" name="budget_toman" value="2400000" min="0" style="width:120px;" />
@@ -2349,6 +3183,95 @@ function kojaqom_admin_render_campaigns(): void {
 				<?php endfor; ?>
 			</div></div>
 		<?php endif; ?>
+
+		<?php
+		$offers_list = (array) $wpdb->get_results( "SELECT * FROM {$t['offers']} ORDER BY id DESC LIMIT 100" );
+		?>
+		<hr style="margin:28px 0;" />
+		<h2 id="kq-admin-offers">مدیریت تخفیف‌ها و کوپن‌های زمان‌دار (حضوری و آنلاین)</h2>
+		<p class="description">تخفیف‌های ثبت‌شده توسط صاحبان کسب‌وکار از پنل یا ثبت مستقیم مدیر در اینجا قابل تایید، توقف و حذف هستند و در صفحه «پیشنهاد ویژه» و کارت/صفحه کسب‌وکار نمایش داده می‌شوند.</p>
+
+		<div class="card" style="max-width:860px;margin-bottom:20px;">
+			<h3>ایجاد تخفیف یا کد تخفیف زمان‌دار جدید</h3>
+			<form method="post">
+				<?php wp_nonce_field( 'kojaqom_create_offer_nonce' ); ?>
+				<input type="hidden" name="kojaqom_admin_action" value="create_offer" />
+				<table class="form-table">
+					<tr><th>مکان / کسب‌وکار *</th><td>
+						<select name="offer_place_id" required>
+							<?php foreach ( $places as $pl ) :
+								$is_on = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( (int) $pl->ID );
+								?>
+								<option value="<?php echo esc_attr( (string) $pl->ID ); ?>"><?php echo esc_html( get_the_title( $pl ) . ( $is_on ? ' (آنلاین)' : '' ) ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</td></tr>
+					<tr><th>عنوان پیشنهاد *</th><td><input type="text" name="offer_title" required class="regular-text" placeholder="مثال: ۲۰ درصد تخفیف منوی عصرانه" /></td></tr>
+					<tr><th>برچسب تخفیف و کد کوپن</th><td>
+						برچسب کوتاه *: <input type="text" name="offer_discount_label" required style="width:150px;" placeholder="۲۰٪ تخفیف" />
+						&nbsp;کد تخفیف (اختیاری): <input type="text" name="offer_coupon_code" dir="ltr" style="width:150px;" placeholder="QOM20" />
+					</td></tr>
+					<tr><th>نحوه استفاده و تاریخ انقضا *</th><td>
+						<select name="offer_scope">
+							<option value="both">حضوری و آنلاین</option>
+							<option value="in_person">ویژه خرید حضوری</option>
+							<option value="online">ویژه سفارش آنلاین</option>
+						</select>
+						&nbsp;تاریخ انقضا (میلادی): <input type="date" name="offer_expires_at" required value="<?php echo esc_attr( wp_date( 'Y-m-d', time() + 14 * DAY_IN_SECONDS ) ); ?>" />
+					</td></tr>
+					<tr><th>شرایط استفاده (اختیاری)</th><td><textarea name="offer_description" rows="2" class="large-text" placeholder="مثال: قابل استفاده برای سفارش‌های بالای ۳۰۰ هزار تومان تا پایان ماه"></textarea></td></tr>
+				</table>
+				<?php submit_button( 'ثبت و انتشار تخفیف زمان‌دار' ); ?>
+			</form>
+		</div>
+
+		<table class="wp-list-table widefat fixed striped">
+			<thead><tr><th style="width:50px;">#</th><th>عنوان و کسب‌وکار</th><th style="width:110px;">تخفیف</th><th style="width:110px;">کد کوپن</th><th style="width:115px;">حوزه</th><th style="width:110px;">انقضا (شمسی)</th><th style="width:75px;">کپی کد</th><th style="width:95px;">وضعیت</th><th style="width:200px;">عملیات</th></tr></thead>
+			<tbody>
+				<?php if ( empty( $offers_list ) ) : ?>
+					<tr><td colspan="9">هنوز تخفیف یا کوپن زمان‌داری ثبت نشده است.</td></tr>
+				<?php else : foreach ( $offers_list as $of ) : ?>
+					<tr>
+						<td>#<?php echo esc_html( (string) $of->id ); ?></td>
+						<td>
+							<strong><?php echo esc_html( (string) $of->title ); ?></strong>
+							<div><small><?php echo esc_html( get_the_title( (int) $of->place_id ) ); ?></small></div>
+						</td>
+						<td><span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#ffe4e6;color:#be123c;font-weight:700;"><?php echo esc_html( (string) $of->discount_label ); ?></span></td>
+						<td dir="ltr"><code><?php echo esc_html( $of->coupon_code ?: '—' ); ?></code></td>
+						<td><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $of->offer_scope ) ); ?></td>
+						<td><?php echo esc_html( kojaqom_jdate( (string) $of->expires_at ) ); ?></td>
+						<td><?php echo esc_html( number_format_i18n( (int) $of->usage_clicks ) ); ?></td>
+						<td><?php echo esc_html( kojaqom_label( 'offer_status', (string) $of->status ) ); ?></td>
+						<td style="display:flex;flex-wrap:wrap;gap:4px;">
+							<?php if ( 'active' !== (string) $of->status ) : ?>
+								<form method="post" style="display:inline;">
+									<?php wp_nonce_field( 'kojaqom_offer_status_nonce' ); ?>
+									<input type="hidden" name="kojaqom_admin_action" value="update_offer_status" />
+									<input type="hidden" name="offer_id" value="<?php echo esc_attr( (string) $of->id ); ?>" />
+									<input type="hidden" name="new_status" value="active" />
+									<button type="submit" class="button button-small button-primary">تایید / فعال</button>
+								</form>
+							<?php else : ?>
+								<form method="post" style="display:inline;">
+									<?php wp_nonce_field( 'kojaqom_offer_status_nonce' ); ?>
+									<input type="hidden" name="kojaqom_admin_action" value="update_offer_status" />
+									<input type="hidden" name="offer_id" value="<?php echo esc_attr( (string) $of->id ); ?>" />
+									<input type="hidden" name="new_status" value="paused" />
+									<button type="submit" class="button button-small">توقف</button>
+								</form>
+							<?php endif; ?>
+							<form method="post" style="display:inline;" onsubmit="return confirm('این تخفیف حذف شود؟');">
+								<?php wp_nonce_field( 'kojaqom_delete_offer_nonce' ); ?>
+								<input type="hidden" name="kojaqom_admin_action" value="delete_offer" />
+								<input type="hidden" name="offer_id" value="<?php echo esc_attr( (string) $of->id ); ?>" />
+								<button type="submit" class="button button-small button-link-delete">حذف</button>
+							</form>
+						</td>
+					</tr>
+				<?php endforeach; endif; ?>
+			</tbody>
+		</table>
 	</div>
 	<?php
 }
@@ -2509,7 +3432,8 @@ function kojaqom_admin_render_settings(): void {
 									<option value="zibal" <?php selected( (string) $s['default_payment_gateway'], 'zibal' ); ?>>زیبال (Zibal)</option>
 								</select>
 							</p>
-							<p>تعرفه ماهانه برگزیده (تومان): <input name="featured_plan_price" type="number" value="<?php echo esc_attr( (string) $s['featured_plan_price'] ); ?>" style="width:130px;" /> &nbsp; تعرفه ماهانه VIP (تومان): <input name="vip_plan_price" type="number" value="<?php echo esc_attr( (string) $s['vip_plan_price'] ); ?>" style="width:130px;" /></p>
+							<p><strong>تعرفه ماهانه کسب‌وکارهای حضوری (تومان):</strong> برگزیده: <input name="featured_plan_price" type="number" value="<?php echo esc_attr( (string) $s['featured_plan_price'] ); ?>" style="width:130px;" /> &nbsp; VIP (پین طلایی نقشه): <input name="vip_plan_price" type="number" value="<?php echo esc_attr( (string) $s['vip_plan_price'] ); ?>" style="width:130px;" /></p>
+							<p><strong>تعرفه ماهانه کسب‌وکارهای آنلاین قم (تومان):</strong> برگزیده آنلاین: <input name="online_featured_plan_price" type="number" value="<?php echo esc_attr( (string) ( $s['online_featured_plan_price'] ?? 650000 ) ); ?>" style="width:130px;" /> &nbsp; VIP آنلاین: <input name="online_vip_plan_price" type="number" value="<?php echo esc_attr( (string) ( $s['online_vip_plan_price'] ?? 1650000 ) ); ?>" style="width:130px;" /></p>
 						</td>
 					</tr>
 					<tr>
@@ -2543,6 +3467,58 @@ function kojaqom_admin_render_settings(): void {
 						</td>
 					</tr>
 				</table>
+			</div>
+
+			<?php
+			$plan_matrix = function_exists( 'kojaqom_get_plan_entitlements' ) ? kojaqom_get_plan_entitlements() : array();
+			?>
+			<div class="card" style="max-width:1080px;margin-bottom:20px;">
+				<h2>ماتریس دسترسی‌ها، سهمیه، مدت اعتبار و تیک‌های هر پلن (حضوری و آنلاین)</h2>
+				<p class="description">تنظیمات زیر به‌صورت واقعی و سمت سرور روی درگاه پرداخت، پنل صاحبان کسب‌وکار، گالری تصاویر، شعب، کوپن‌های تخفیف و نمایش <strong>تیک طلایی / تیک آبی</strong> اعمال می‌شوند. با فعال کردن تیک طلایی روی هر پلن، صاحبان کسب‌وکار با خرید آن پلن به‌طور خودکار تیک طلایی را روی کارت و صفحه خود دریافت می‌کنند.</p>
+				<div style="overflow-x:auto;">
+					<table class="widefat striped" style="min-width:920px;">
+						<thead>
+							<tr>
+								<th>نام پلن</th>
+								<th style="width:88px;">مدت (روز)</th>
+								<th style="width:92px;">سقف گالری</th>
+								<th style="width:92px;">سقف شعب</th>
+								<th style="width:98px;">تخفیف فعال</th>
+								<th style="width:92px;text-align:center;">پاسخ دیدگاه</th>
+								<th style="width:92px;text-align:center;">تیکت فوری</th>
+								<th style="width:104px;text-align:center;color:#b45309;">★ تیک طلایی</th>
+								<th style="width:104px;text-align:center;color:#0284c7;">✓ تیک آبی</th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( $plan_matrix as $tier_key => $tier ) :
+								$is_on_tier = 0 === strpos( (string) $tier_key, 'online_' );
+								?>
+								<tr>
+									<td>
+										<strong><?php echo esc_html( (string) $tier['label'] ); ?></strong>
+									</td>
+									<td><input type="number" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][duration_days]" min="1" max="365" value="<?php echo esc_attr( (string) $tier['duration_days'] ); ?>" style="width:72px;" /></td>
+									<td><input type="number" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][max_gallery]" min="0" max="30" value="<?php echo esc_attr( (string) $tier['max_gallery'] ); ?>" style="width:72px;" /></td>
+									<td>
+										<?php if ( $is_on_tier ) : ?>
+											<input type="hidden" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][max_branches]" value="0" />
+											<span class="description">۰ (آنلاین)</span>
+										<?php else : ?>
+											<input type="number" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][max_branches]" min="0" max="50" value="<?php echo esc_attr( (string) $tier['max_branches'] ); ?>" style="width:72px;" />
+										<?php endif; ?>
+									</td>
+									<td><input type="number" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][max_offers]" min="0" max="30" value="<?php echo esc_attr( (string) $tier['max_offers'] ); ?>" style="width:72px;" /></td>
+									<td style="text-align:center;"><input type="checkbox" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][can_reply_reviews]" value="1" <?php checked( ! empty( $tier['can_reply_reviews'] ) ); ?> /></td>
+									<td style="text-align:center;"><input type="checkbox" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][can_urgent_ticket]" value="1" <?php checked( ! empty( $tier['can_urgent_ticket'] ) ); ?> /></td>
+									<td style="text-align:center;"><input type="checkbox" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][has_gold_tick]" value="1" <?php checked( ! empty( $tier['has_gold_tick'] ) ); ?> /></td>
+									<td style="text-align:center;"><input type="checkbox" name="plan_entitlements[<?php echo esc_attr( $tier_key ); ?>][has_blue_tick_included]" value="1" <?php checked( ! empty( $tier['has_blue_tick_included'] ) ); ?> /></td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
+				<p class="description" style="margin-top:8px;">نکته: تیک آبی (کسب‌وکار تاییدشده) علاوه بر تنظیم بالا، با فعال کردن گزینه «احراز هویت / تاییدشده» در پرونده صاحب کسب‌وکار در CRM یا از داخل ویرایش هر مکان نیز نمایش داده می‌شود.</p>
 			</div>
 
 			<div class="card" style="max-width:960px;margin-bottom:20px;">
@@ -2642,6 +3618,305 @@ function kojaqom_admin_render_settings(): void {
 				<button type="submit" class="button button-secondary">ارسال پیامک تست</button>
 			</form>
 		</div>
+
+		<?php
+		$map_cfg     = function_exists( 'kojaqom_get_map_settings' ) ? kojaqom_get_map_settings() : array();
+		$map_presets = function_exists( 'kojaqom_get_qom_map_presets' ) ? kojaqom_get_qom_map_presets() : array();
+		$map_packs   = function_exists( 'kojaqom_list_offline_map_packs' ) ? kojaqom_list_offline_map_packs() : array();
+		$import_zips = function_exists( 'kojaqom_list_import_map_zips' ) ? kojaqom_list_import_map_zips() : array();
+		$map_paths   = function_exists( 'kojaqom_get_offline_maps_paths' ) ? kojaqom_get_offline_maps_paths() : array( 'import_dir' => '' );
+		?>
+		<div id="kq-offline-map-manager" class="card" style="max-width:1080px;margin-top:20px;border-right:4px solid #0f766e;">
+			<h2>سیستم نقشه استان قم و مدیریت نقشه آفلاین (مستقل از Leaflet + آپدیت ایمن بدون بهم‌خوردن پین‌ها)</h2>
+			<p class="description">
+				مختصات جغرافیایی (Lat/Lng) تمام مکان‌ها، رویدادها و شعب با استاندارد جهانی WGS84 ذخیره می‌شوند؛ بنابراین <strong>تغییر موتور نقشه، تغییر منبع کاشی‌ها و بروزرسانی نقشه آفلاین هرگز باعث جابه‌جایی یا بهم‌خوردن پین‌ها و نشانک‌های صفحات نمی‌شود</strong>.
+			</p>
+
+			<form method="post" style="margin-top:12px;">
+				<?php wp_nonce_field( 'kojaqom_save_map_settings_nonce' ); ?>
+				<input type="hidden" name="kojaqom_admin_action" value="save_map_settings" />
+				<table class="form-table" role="presentation">
+					<tr>
+						<th>موتور نمایش نقشه در سایت</th>
+						<td>
+							<select name="map_cfg[engine]">
+								<option value="leaflet" <?php selected( (string) ( $map_cfg['engine'] ?? 'leaflet' ), 'leaflet' ); ?>>Leaflet + MarkerCluster (کتابخانه لوکال داخل قالب)</option>
+								<option value="native_offline" <?php selected( (string) ( $map_cfg['engine'] ?? 'leaflet' ), 'native_offline' ); ?>>موتور بومی نقشه آفلاین کجاقم (کاملاً مستقل و بدون بارگذاری Leaflet)</option>
+							</select>
+							<p class="description">در حالت «موتور بومی نقشه آفلاین کجاقم»، هیچ فایل خارجی یا Leaflet بارگذاری نمی‌شود و نقشه با کاشی‌های محلی هاست با سرعت بالا و حفظ کامل پین‌ها، پاپ‌آپ‌ها و انتخابگر موقعیت اجرا می‌گردد.</p>
+						</td>
+					</tr>
+					<tr>
+						<th>منبع کاشی‌های نقشه (Tiles)</th>
+						<td>
+							<select name="map_cfg[source]">
+								<option value="leaflet_osm" <?php selected( (string) ( $map_cfg['source'] ?? 'leaflet_osm' ), 'leaflet_osm' ); ?>>آنلاین OpenStreetMap (پیش‌فرض)</option>
+								<option value="offline_local" <?php selected( (string) ( $map_cfg['source'] ?? 'leaflet_osm' ), 'offline_local' ); ?>>کاملاً آفلاین — فقط از بسته نقشه دانلودشده روی هاست</option>
+								<option value="offline_hybrid" <?php selected( (string) ( $map_cfg['source'] ?? 'leaflet_osm' ), 'offline_hybrid' ); ?>>ترکیبی هوشمند (اولویت با نقشه آفلاین هاست + پشتیبانی آنلاین برای زوم‌های بالاتر)</option>
+								<option value="custom_xyz" <?php selected( (string) ( $map_cfg['source'] ?? 'leaflet_osm' ), 'custom_xyz' ); ?>>سرور کاشی سفارشی (XYZ دلخواه مانند سرور اختصاصی یا سرویس ایرانی)</option>
+							</select>
+						</td>
+					</tr>
+					<tr>
+						<th>محدوده پوشش استان قم</th>
+						<td>
+							<select name="map_cfg[region_preset]">
+								<?php foreach ( $map_presets as $pk => $pv ) : ?>
+									<option value="<?php echo esc_attr( $pk ); ?>" <?php selected( (string) ( $map_cfg['region_preset'] ?? 'qom_province' ), $pk ); ?>><?php echo esc_html( (string) $pv['label'] ); ?></option>
+								<?php endforeach; ?>
+							</select>
+							<p style="margin:6px 0 0;">
+								<label><input type="checkbox" name="map_cfg[restrict_bounds]" value="1" <?php checked( ! empty( $map_cfg['restrict_bounds'] ) ); ?> /> محدود کردن حرکت نقشه به محدوده انتخابی (توصیه‌شده برای حالت تمام‌آفلاین)</label>
+							</p>
+						</td>
+					</tr>
+					<tr>
+						<th>بازه زوم نقشه</th>
+						<td>
+							حداقل زوم: <input type="number" name="map_cfg[min_zoom]" min="5" max="16" value="<?php echo esc_attr( (string) ( $map_cfg['min_zoom'] ?? 8 ) ); ?>" style="width:68px;" />
+							&nbsp; حداکثر زوم: <input type="number" name="map_cfg[max_zoom]" min="8" max="19" value="<?php echo esc_attr( (string) ( $map_cfg['max_zoom'] ?? 18 ) ); ?>" style="width:68px;" />
+							&nbsp; زوم پیش‌فرض: <input type="number" name="map_cfg[default_zoom]" min="6" max="18" value="<?php echo esc_attr( (string) ( $map_cfg['default_zoom'] ?? 13 ) ); ?>" style="width:68px;" />
+						</td>
+					</tr>
+					<tr>
+						<th>آدرس کاشی سفارشی / جایگزین آنلاین</th>
+						<td>
+							<p><input type="url" name="map_cfg[custom_tile_url]" dir="ltr" class="large-text" placeholder="https://tiles.example.ir/{z}/{x}/{y}.png" value="<?php echo esc_attr( (string) ( $map_cfg['custom_tile_url'] ?? '' ) ); ?>" /><br/><small class="description">فقط در حالت «سرور کاشی سفارشی» استفاده می‌شود (الزاماً HTTPS و شامل {z}/{x}/{y}).</small></p>
+							<p><input type="url" name="map_cfg[fallback_online_url]" dir="ltr" class="large-text" value="<?php echo esc_attr( (string) ( $map_cfg['fallback_online_url'] ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' ) ); ?>" /><br/><small class="description">نشانی پشتیبان برای حالت ترکیبی یا منبع دانلودر آفلاین.</small></p>
+							<p><input type="text" name="map_cfg[custom_attribution]" class="regular-text" value="<?php echo esc_attr( (string) ( $map_cfg['custom_attribution'] ?? '' ) ); ?>" /> متن کپی‌رایت نقشه</p>
+							<p><label><input type="checkbox" name="bump_map_version" value="1" /> تازه‌سازی کش مرورگر کاربران (تغییر شماره نسخه فعلی: <code><?php echo esc_html( (string) ( $map_cfg['map_version'] ?? '1' ) ); ?></code>)</label></p>
+						</td>
+					</tr>
+				</table>
+				<?php submit_button( 'ذخیره تنظیمات سیستم نقشه' ); ?>
+			</form>
+
+			<hr style="margin:20px 0;" />
+
+			<h3>دانلود یا بروزرسانی خودکار بسته نقشه آفلاین استان قم و شهرهای اطراف</h3>
+			<p class="description">بروزرسانی در یک پوشه نسخه جدید (<code>v-YYYYMMDD-HHMMSS</code>) و در دسته‌های کوچک انجام می‌شود تا در هاست cPanel تایم‌اوت رخ ندهد و نقشه فعلی سایت در طول آپدیت هیچ اختلالی نبیند.</p>
+			<div id="kq-map-downloader-box" style="padding:14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:16px;"
+				data-rest-url="<?php echo esc_url( rest_url( 'kojaqom/v1/' ) ); ?>"
+				data-rest-nonce="<?php echo esc_attr( wp_create_nonce( 'wp_rest' ) ); ?>">
+				<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;">
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">محدوده جغرافیایی</label>
+						<select id="kq-dl-preset">
+							<?php foreach ( $map_presets as $pk => $pv ) : ?>
+								<option value="<?php echo esc_attr( $pk ); ?>" <?php selected( (string) ( $map_cfg['region_preset'] ?? 'qom_province' ), $pk ); ?>><?php echo esc_html( (string) $pv['label'] ); ?></option>
+							<?php endforeach; ?>
+						</select>
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">از زوم</label>
+						<input id="kq-dl-minz" type="number" min="7" max="15" value="9" style="width:70px;" />
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">تا زوم</label>
+						<input id="kq-dl-maxz" type="number" min="7" max="15" value="12" style="width:70px;" />
+					</div>
+					<div>
+						<label style="display:block;font-weight:600;margin-bottom:4px;">حالت پس از اتمام</label>
+						<select id="kq-dl-activate-mode">
+							<option value="offline_hybrid">فعال‌سازی در حالت ترکیبی (آفلاین + پشتیبان آنلاین)</option>
+							<option value="offline_local">فعال‌سازی در حالت تمام‌آفلاین محلی</option>
+							<option value="">فقط دانلود و ذخیره (فعال‌سازی دستی بعدی)</option>
+						</select>
+					</div>
+					<div>
+						<button type="button" class="button" id="kq-dl-estimate-btn">محاسبه حجم و تعداد کاشی</button>
+						<button type="button" class="button button-primary" id="kq-dl-start-btn">شروع دانلود / بروزرسانی نقشه</button>
+					</div>
+				</div>
+				<div id="kq-dl-status" style="margin-top:10px;font-weight:600;color:#0f766e;"></div>
+				<div id="kq-dl-progress-wrap" hidden style="margin-top:8px;height:14px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+					<div id="kq-dl-progress-bar" style="height:100%;width:0%;background:#0f766e;transition:width 0.2s;"></div>
+				</div>
+			</div>
+
+			<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;margin-bottom:18px;">
+				<div style="padding:12px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
+					<h4 style="margin-top:0;">آپلود مستقیم بسته نقشه آفلاین (.zip)</h4>
+					<p class="description">ساختار استاندارد داخل فایل ZIP باید شامل پوشه‌های <code>{z}/{x}/{y}.png</code> (یا jpg/webp) باشد.</p>
+					<form method="post" enctype="multipart/form-data">
+						<?php wp_nonce_field( 'kojaqom_upload_map_zip_nonce' ); ?>
+						<input type="hidden" name="kojaqom_admin_action" value="upload_offline_map_zip" />
+						<p><input type="file" name="map_pack_zip" accept=".zip" required /></p>
+						<p><label><input type="checkbox" name="activate_after_extract" value="1" checked /> فعال‌سازی خودکار بلافاصله پس از استخراج</label></p>
+						<button type="submit" class="button button-secondary">آپلود و استخراج بسته نقشه</button>
+					</form>
+				</div>
+
+				<div style="padding:12px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
+					<h4 style="margin-top:0;">ایمپورت بسته حجیم از پوشه cPanel (برای نقشه کل استان با زوم بالا)</h4>
+					<p class="description">فایل ZIP بسته نقشه را در مسیر <code>wp-content/uploads/kojaqom-maps/import/</code> قرار دهید تا بدون محدودیت حجم آپلود PHP نصب شود.</p>
+					<?php if ( empty( $import_zips ) ) : ?>
+						<p class="description">در حال حاضر هیچ فایل ZIP در پوشه import وجود ندارد.</p>
+					<?php else : ?>
+						<form method="post">
+							<?php wp_nonce_field( 'kojaqom_import_map_zip_nonce' ); ?>
+							<input type="hidden" name="kojaqom_admin_action" value="import_offline_map_zip" />
+							<p>
+								<select name="import_filename" required>
+									<?php foreach ( $import_zips as $iz ) : ?>
+										<option value="<?php echo esc_attr( $iz['filename'] ); ?>"><?php echo esc_html( $iz['filename'] . ' (' . $iz['size_mb'] . ' MB)' ); ?></option>
+									<?php endforeach; ?>
+								</select>
+							</p>
+							<p><label><input type="checkbox" name="activate_after_extract" value="1" checked /> فعال‌سازی خودکار پس از استخراج</label></p>
+							<button type="submit" class="button button-secondary">استخراج از پوشه cPanel</button>
+						</form>
+					<?php endif; ?>
+				</div>
+			</div>
+
+			<h3>نسخه‌های نصب‌شده نقشه آفلاین روی هاست (قابلیت بازگشت فوری / Rollback)</h3>
+			<table class="widefat striped">
+				<thead><tr><th>شناسه نسخه</th><th>تعداد کاشی</th><th>حجم (MB)</th><th>بازه زوم</th><th>وضعیت</th><th>عملیات</th></tr></thead>
+				<tbody>
+					<?php if ( empty( $map_packs ) ) : ?>
+						<tr><td colspan="6">هنوز بسته نقشه آفلاینی روی هاست نصب نشده است. از دانلودر بالا یا آپلود ZIP برای ایجاد اولین نسخه استفاده کنید.</td></tr>
+					<?php else : foreach ( $map_packs as $mp ) : ?>
+						<tr>
+							<td dir="ltr"><strong><?php echo esc_html( (string) $mp['id'] ); ?></strong></td>
+							<td><?php echo esc_html( number_format_i18n( (int) $mp['tile_count'] ) ); ?></td>
+							<td dir="ltr"><?php echo esc_html( (string) $mp['size_mb'] ); ?> MB</td>
+							<td><?php echo esc_html( (string) $mp['zoom_range'] ); ?></td>
+							<td><?php echo ! empty( $mp['is_active'] ) ? '<strong style="color:#0f766e;">✓ نسخه فعال فعلی</strong>' : 'آماده فعال‌سازی'; ?></td>
+							<td>
+								<?php if ( empty( $mp['is_active'] ) ) : ?>
+									<form method="post" style="display:inline;">
+										<?php wp_nonce_field( 'kojaqom_pack_action_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="activate_offline_map_pack" />
+										<input type="hidden" name="pack_id" value="<?php echo esc_attr( (string) $mp['id'] ); ?>" />
+										<input type="hidden" name="switch_source" value="offline_hybrid" />
+										<button type="submit" class="button button-small button-primary">فعال‌سازی این نسخه</button>
+									</form>
+									<form method="post" style="display:inline;" onsubmit="return confirm('این نسخه نقشه آفلاین از روی هاست حذف شود؟');">
+										<?php wp_nonce_field( 'kojaqom_pack_action_nonce' ); ?>
+										<input type="hidden" name="kojaqom_admin_action" value="delete_offline_map_pack" />
+										<input type="hidden" name="pack_id" value="<?php echo esc_attr( (string) $mp['id'] ); ?>" />
+										<button type="submit" class="button button-small button-link-delete">حذف</button>
+									</form>
+								<?php else : ?>
+									<span class="description">در حال سرویس‌دهی به سایت</span>
+								<?php endif; ?>
+							</td>
+						</tr>
+					<?php endforeach; endif; ?>
+				</tbody>
+			</table>
+		</div>
+
+		<script>
+		(function () {
+			var box = document.getElementById('kq-map-downloader-box');
+			if (!box) return;
+			var restUrl = box.getAttribute('data-rest-url');
+			var nonce = box.getAttribute('data-rest-nonce');
+			var presetEl = document.getElementById('kq-dl-preset');
+			var minEl = document.getElementById('kq-dl-minz');
+			var maxEl = document.getElementById('kq-dl-maxz');
+			var modeEl = document.getElementById('kq-dl-activate-mode');
+			var estBtn = document.getElementById('kq-dl-estimate-btn');
+			var startBtn = document.getElementById('kq-dl-start-btn');
+			var statusEl = document.getElementById('kq-dl-status');
+			var progWrap = document.getElementById('kq-dl-progress-wrap');
+			var progBar = document.getElementById('kq-dl-progress-bar');
+
+			async function postRest(ep, payload) {
+				var res = await fetch(restUrl + ep, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+					body: JSON.stringify(payload)
+				});
+				return res.json();
+			}
+
+			if (estBtn) {
+				estBtn.addEventListener('click', async function () {
+					statusEl.textContent = 'در حال محاسبه تعداد کاشی‌ها...';
+					var d = await postRest('admin/maps/estimate', {
+						preset: presetEl.value,
+						min_zoom: Number(minEl.value),
+						max_zoom: Number(maxEl.value),
+						include_list: 0
+					});
+					if (d && d.ok) {
+						statusEl.textContent = 'تعداد کل کاشی‌ها: ' + d.total_tiles + ' عدد (حجم تقریبی: ' + d.est_mb + ' مگابایت)' + (d.capped ? ' — توجه: حداکثر سقف دانلود آنلاین ' + d.max_allowed + ' کاشی است؛ برای زوم بالاتر از آپلود ZIP استفاده کنید.' : '');
+					} else {
+						statusEl.textContent = (d && d.error) || 'خطا در محاسبه.';
+					}
+				});
+			}
+
+			if (startBtn) {
+				startBtn.addEventListener('click', async function () {
+					startBtn.disabled = true;
+					progWrap.hidden = false;
+					progBar.style.width = '2%';
+					statusEl.textContent = 'در حال آماده‌سازی لیست کاشی‌های استان قم...';
+					try {
+						var inv = await postRest('admin/maps/estimate', {
+							preset: presetEl.value,
+							min_zoom: Number(minEl.value),
+							max_zoom: Number(maxEl.value),
+							include_list: 1
+						});
+						if (!inv || !inv.ok || !Array.isArray(inv.tiles) || inv.tiles.length === 0) {
+							statusEl.textContent = (inv && inv.error) || 'لیست کاشی‌ها خالی است.';
+							startBtn.disabled = false;
+							return;
+						}
+						var packId = inv.pack_id;
+						var tiles = inv.tiles;
+						var total = tiles.length;
+						var done = 0;
+						var saved = 0;
+						var failed = 0;
+						var batchSize = 12;
+
+						for (var i = 0; i < total; i += batchSize) {
+							var slice = tiles.slice(i, i + batchSize);
+							var r = await postRest('admin/maps/download-batch', {
+								pack_id: packId,
+								preset: presetEl.value,
+								tiles: slice
+							});
+							done += slice.length;
+							if (r && r.ok) {
+								saved += Number(r.saved || 0) + Number(r.skipped || 0);
+								failed += Number(r.failed || 0);
+							} else {
+								failed += slice.length;
+							}
+							var pct = Math.min(100, Math.round((done / total) * 100));
+							progBar.style.width = pct + '%';
+							statusEl.textContent = 'در حال دریافت بسته ' + packId + ': ' + done + ' از ' + total + ' (' + pct + '%) — ذخیره موفق: ' + saved + ' | ناموفق: ' + failed;
+						}
+
+						if (saved > 0 && modeEl && modeEl.value) {
+							statusEl.textContent = 'در حال فعال‌سازی اتمی نسخه ' + packId + '...';
+							var act = await postRest('admin/maps/activate-pack', {
+								pack_id: packId,
+								switch_source: modeEl.value
+							});
+							if (act && act.ok) {
+								statusEl.textContent = 'بسته نقشه آفلاین ' + packId + ' با موفقیت دانلود و فعال شد! صفحه در حال تازه‌سازی است...';
+								setTimeout(function () { window.location.reload(); }, 1000);
+								return;
+							}
+						}
+						statusEl.textContent = 'دانلود بسته ' + packId + ' تکمیل شد (ذخیره‌شده: ' + saved + '). برای مشاهده در جدول نسخه‌ها صفحه را تازه‌سازی کنید.';
+						setTimeout(function () { window.location.reload(); }, 1200);
+					} catch (e) {
+						statusEl.textContent = 'خطای ارتباط با سرور هنگام دانلود نقشه.';
+					}
+					startBtn.disabled = false;
+				});
+			}
+		})();
+		</script>
 	</div>
 	<?php
 }

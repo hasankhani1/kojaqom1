@@ -30,6 +30,8 @@ $tables = array(
 	$wpdb->prefix . 'kojaqom_campaigns',
 	$wpdb->prefix . 'kojaqom_payments',
 	$wpdb->prefix . 'kojaqom_logs',
+	$wpdb->prefix . 'kojaqom_offers',
+	$wpdb->prefix . 'kojaqom_place_daily_stats',
 );
 
 foreach ( $tables as $table ) {
@@ -41,6 +43,8 @@ foreach ( $tables as $table ) {
 $options = array(
 	'kojaqom_core_db_version',
 	'kojaqom_site_settings',
+	'kojaqom_plan_entitlements',
+	'kojaqom_map_settings',
 	'kojaqom_homepage_sections',
 	'kojaqom_pages_content',
 	'kojaqom_page_ids',

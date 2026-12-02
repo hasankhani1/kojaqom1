@@ -117,11 +117,16 @@ function kojaqom_initiate_plan_payment( int $owner_id, int $place_id, string $pl
 		}
 	}
 
-	$amount_toman = 'vip' === $plan_type
-		? max( 10000, (int) ( $settings['vip_plan_price'] ?? 2400000 ) )
-		: max( 10000, (int) ( $settings['featured_plan_price'] ?? 950000 ) );
+	$is_online    = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id );
+	$amount_toman = function_exists( 'kojaqom_get_place_plan_price' )
+		? kojaqom_get_place_plan_price( $place_id, $plan_type )
+		: ( 'vip' === $plan_type
+			? max( 10000, (int) ( $settings['vip_plan_price'] ?? 2400000 ) )
+			: max( 10000, (int) ( $settings['featured_plan_price'] ?? 950000 ) ) );
 	$amount_rials = $amount_toman * 10;
-	$description  = sprintf( 'ارتقای پکیج %s در کجاقم (مکان #%d)', strtoupper( $plan_type ), $place_id );
+	$description  = $is_online
+		? sprintf( 'ارتقای پکیج کسب‌وکار آنلاین (%s) در کجاقم (#%d)', strtoupper( $plan_type ), $place_id )
+		: sprintf( 'ارتقای پکیج %s در کجاقم (مکان #%d)', strtoupper( $plan_type ), $place_id );
 	$portal_url   = kojaqom_get_page_url( 'business_portal', 'business-portal' );
 	$cb_tok       = kojaqom_generate_payment_cb_token();
 	$cb_sig       = kojaqom_sign_payment_callback( $owner_id, $place_id, $plan_type, $amount_toman, $cb_tok );
@@ -313,7 +318,11 @@ function kojaqom_finalize_verified_payment( object $tx, string $ref_id, string $
 			$has_active_sub = true;
 		}
 	}
-	$expires = wp_date( 'Y-m-d H:i:s', $base_ts + 30 * DAY_IN_SECONDS );
+	$plan_ent      = function_exists( 'kojaqom_get_place_plan_entitlements' )
+		? kojaqom_get_place_plan_entitlements( $place_id, $plan_type )
+		: array( 'duration_days' => 30 );
+	$duration_days = max( 1, min( 365, (int) ( $plan_ent['duration_days'] ?? 30 ) ) );
+	$expires       = wp_date( 'Y-m-d H:i:s', $base_ts + $duration_days * DAY_IN_SECONDS );
 
 	// Never downgrade an active VIP owner to Featured during overlapping renewals.
 	$plan_rank      = array(
@@ -364,13 +373,19 @@ function kojaqom_finalize_verified_payment( object $tx, string $ref_id, string $
 		update_post_meta( $place_id, '_kojaqom_promotion_expires_at', substr( $expires, 0, 10 ) );
 		kojaqom_sync_place_geo_row( $place_id );
 
+		$is_online_place = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id );
+		$camp_slot       = $is_online_place
+			? ( 'vip' === $plan_type ? 'online_vip' : 'online_featured' )
+			: ( 'vip' === $plan_type ? 'map_pin_vip' : 'homepage_featured' );
+		$camp_prefix     = $is_online_place ? 'پکیج کسب‌وکار آنلاین ' : 'پکیج آنلاین ';
+
 		$wpdb->insert(
 			$t['campaigns'],
 			array(
-				'title'        => 'پکیج آنلاین ' . strtoupper( $plan_type ) . ( $ref_id ? ' #' . $ref_id : '' ),
+				'title'        => $camp_prefix . strtoupper( $plan_type ) . ( $ref_id ? ' #' . $ref_id : '' ),
 				'owner_id'     => $owner_id,
 				'place_id'     => $place_id,
-				'slot_type'    => 'vip' === $plan_type ? 'map_pin_vip' : 'homepage_featured',
+				'slot_type'    => $camp_slot,
 				'status'       => 'active',
 				'start_date'   => $now_local,
 				'end_date'     => $expires,

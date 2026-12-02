@@ -11,8 +11,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 get_header();
 global $wp_query;
+$places_url = get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' );
+$online_url = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'online_businesses', 'online-businesses' ) : home_url( '/online-businesses/' );
 ?>
 <section class="kq-section kq-container">
+	<div class="kq-dir-switch" role="tablist" aria-label="انتخاب بخش">
+		<a class="kq-dir-tab is-active" href="<?php echo esc_url( $places_url ); ?>" aria-current="page">مکان‌ها و کسب‌وکارهای حضوری قم</a>
+		<a class="kq-dir-tab" href="<?php echo esc_url( $online_url ); ?>">کسب‌وکارهای آنلاین قم</a>
+	</div>
+
 	<div class="kq-page-header">
 		<h1><?php echo esc_html( kojaqom_ui( 'explore', 'page_title', 'کاوش مکان‌ها و کسب‌وکارهای شهر قم' ) ); ?></h1>
 		<p class="kq-muted">

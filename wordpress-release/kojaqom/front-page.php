@@ -13,6 +13,7 @@ get_header();
 
 $sections    = function_exists( 'kojaqom_get_homepage_sections' ) ? kojaqom_get_homepage_sections() : array();
 $explore_url = get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' );
+$online_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'online_businesses', 'online-businesses' ) : home_url( '/online-businesses/' );
 $map_url     = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'map', 'qom-map' ) : home_url( '/qom-map/' );
 $submit_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'submit_place', 'submit-place' ) : home_url( '/submit-place/' );
 $portal_url  = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'business_portal', 'business-portal' ) : home_url( '/business-portal/' );
@@ -20,6 +21,11 @@ $hero_img    = kojaqom_resolve_theme_image( kojaqom_ui( 'home', 'hero_image', 'h
 $cats        = get_terms( array( 'taxonomy' => 'place_category', 'parent' => 0, 'hide_empty' => false ) );
 $hoods       = get_terms( array( 'taxonomy' => 'place_neighborhood', 'hide_empty' => false ) );
 $cnt_suffix  = kojaqom_ui( 'home', 'count_suffix', 'مکان' );
+$physical_clause = array(
+	'relation' => 'OR',
+	array( 'key' => '_kojaqom_place_type', 'compare' => 'NOT EXISTS' ),
+	array( 'key' => '_kojaqom_place_type', 'value' => 'online_business', 'compare' => '!=' ),
+);
 
 foreach ( $sections as $sec ) :
 	if ( empty( $sec['enabled'] ) ) {
@@ -87,7 +93,11 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
-				'meta_query'     => array( array( 'key' => '_kojaqom_is_featured', 'value' => '1' ) ),
+				'meta_query'     => array(
+					'relation' => 'AND',
+					array( 'key' => '_kojaqom_is_featured', 'value' => '1' ),
+					$physical_clause,
+				),
 			)
 		);
 		if ( $q->have_posts() ) :
@@ -108,8 +118,114 @@ foreach ( $sections as $sec ) :
 			</section>
 			<?php
 		endif;
+	elseif ( 'online_businesses' === $key ) :
+		$oq = new WP_Query(
+			array(
+				'post_type'      => 'kojaqom_place',
+				'post_status'    => 'publish',
+				'posts_per_page' => $limit,
+				'meta_query'     => array(
+					array(
+						'key'   => '_kojaqom_place_type',
+						'value' => 'online_business',
+					),
+				),
+				'orderby'        => 'date',
+				'order'          => 'DESC',
+			)
+		);
+		if ( $oq->have_posts() ) :
+			?>
+			<section class="kq-section kq-container">
+				<div class="kq-section-head">
+					<div>
+						<span class="kq-badge kq-badge-indigo" style="margin-bottom:0.35rem;">بخش اختصاصی آنلاین</span>
+						<h2><?php echo esc_html( (string) $sec['title'] ); ?></h2>
+						<p class="kq-muted"><?php echo esc_html( (string) $sec['subtitle'] ); ?></p>
+					</div>
+					<a class="kq-link" href="<?php echo esc_url( $online_url ); ?>"><?php echo esc_html( kojaqom_ui( 'home', 'online_more_label', 'همه کسب‌وکارهای آنلاین قم ←' ) ); ?></a>
+				</div>
+				<div class="kq-grid-3">
+					<?php while ( $oq->have_posts() ) : $oq->the_post(); ?>
+						<?php get_template_part( 'template-parts/places/card' ); ?>
+					<?php endwhile; wp_reset_postdata(); ?>
+				</div>
+			</section>
+			<?php
+		endif;
+	elseif ( 'collections' === $key ) :
+		$col_url = get_post_type_archive_link( 'kojaqom_collection' ) ?: home_url( '/collections/' );
+		$cq      = new WP_Query(
+			array(
+				'post_type'      => 'kojaqom_collection',
+				'post_status'    => 'publish',
+				'posts_per_page' => $limit,
+				'orderby'        => 'date',
+				'order'          => 'DESC',
+			)
+		);
+		if ( $cq->have_posts() ) :
+			?>
+			<section class="kq-section kq-container">
+				<div class="kq-section-head">
+					<div>
+						<span class="kq-badge kq-badge-teal" style="margin-bottom:0.35rem;">راهنماهای موضوعی قم</span>
+						<h2><?php echo esc_html( (string) $sec['title'] ); ?></h2>
+						<p class="kq-muted"><?php echo esc_html( (string) $sec['subtitle'] ); ?></p>
+					</div>
+					<a class="kq-link" href="<?php echo esc_url( $col_url ); ?>"><?php echo esc_html( kojaqom_ui( 'home', 'collections_more_label', 'همه کالکشن‌های قم ←' ) ); ?></a>
+				</div>
+				<div class="kq-grid-3">
+					<?php while ( $cq->have_posts() ) : $cq->the_post();
+						$cid       = get_the_ID();
+						$c_scope   = (string) ( get_post_meta( $cid, '_kojaqom_collection_scope', true ) ?: 'physical' );
+						$c_badge   = trim( (string) get_post_meta( $cid, '_kojaqom_collection_badge', true ) );
+						$c_ids_raw = (string) get_post_meta( $cid, '_kojaqom_collection_place_ids', true );
+						$c_ids     = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $c_ids_raw ) ) ) ) );
+						$c_cnt_fa  = function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) count( $c_ids ) ) : (string) count( $c_ids );
+						?>
+						<article class="kq-card kq-place-card kq-collection-card">
+							<div class="kq-card-thumb">
+								<a href="<?php the_permalink(); ?>" style="display:block;width:100%;height:100%;">
+									<img class="kq-card-img" src="<?php echo esc_url( kojaqom_get_card_image( $cid ) ); ?>" alt="<?php the_title_attribute(); ?>" loading="lazy" />
+								</a>
+								<div class="kq-card-overlay-badges">
+									<?php if ( '' !== $c_badge ) : ?><span class="kq-badge kq-badge-amber"><?php echo esc_html( $c_badge ); ?></span><?php endif; ?>
+									<?php if ( function_exists( 'kojaqom_label' ) ) : ?><span class="kq-badge <?php echo 'online' === $c_scope ? 'kq-badge-indigo' : 'kq-badge-teal'; ?>"><?php echo esc_html( kojaqom_label( 'collection_scope', $c_scope ) ); ?></span><?php endif; ?>
+								</div>
+							</div>
+							<div class="kq-card-body">
+								<div class="kq-card-meta">
+									<span><?php echo esc_html( $c_cnt_fa . ' مکان و کسب‌وکار برگزیده' ); ?></span>
+								</div>
+								<h3><a href="<?php the_permalink(); ?>"><?php the_title(); ?></a></h3>
+								<p class="kq-muted"><?php echo esc_html( wp_trim_words( get_the_excerpt(), 18 ) ); ?></p>
+							</div>
+						</article>
+					<?php endwhile; wp_reset_postdata(); ?>
+				</div>
+			</section>
+			<?php
+		endif;
 	elseif ( 'special_offers' === $key ) :
-		$q = new WP_Query(
+		global $wpdb;
+		$home_offers = array();
+		if ( function_exists( 'kojaqom_get_tables' ) ) {
+			$t_off       = kojaqom_get_tables();
+			$home_offers = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT o.*, p.post_title AS place_title
+					 FROM {$t_off['offers']} o
+					 INNER JOIN {$wpdb->posts} p ON p.ID = o.place_id AND p.post_status = 'publish' AND p.post_type = 'kojaqom_place'
+					 WHERE o.status = 'active' AND o.expires_at >= %s
+					 ORDER BY o.expires_at ASC, o.id DESC
+					 LIMIT 3",
+					current_time( 'mysql' )
+				)
+			);
+		}
+		$offers_page_url = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'offers', 'special-offers' ) : home_url( '/special-offers/' );
+		$q               = new WP_Query(
 			array(
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
@@ -117,7 +233,7 @@ foreach ( $sections as $sec ) :
 				'meta_query'     => array( array( 'key' => '_kojaqom_is_promoted', 'value' => '1' ) ),
 			)
 		);
-		if ( $q->have_posts() ) :
+		if ( ! empty( $home_offers ) || $q->have_posts() ) :
 			?>
 			<section class="kq-section kq-section-tint">
 				<div class="kq-container">
@@ -126,12 +242,51 @@ foreach ( $sections as $sec ) :
 							<h2><?php echo esc_html( (string) $sec['title'] ); ?></h2>
 							<p class="kq-muted"><?php echo esc_html( (string) $sec['subtitle'] ); ?></p>
 						</div>
+						<a class="kq-link" href="<?php echo esc_url( $offers_page_url ); ?>">مشاهده همه تخفیف‌ها و پیشنهادها ←</a>
 					</div>
-					<div class="kq-grid-3">
-						<?php while ( $q->have_posts() ) : $q->the_post(); ?>
-							<?php get_template_part( 'template-parts/places/card' ); ?>
-						<?php endwhile; wp_reset_postdata(); ?>
-					</div>
+					<?php if ( ! empty( $home_offers ) ) : ?>
+						<div class="kq-grid-3" style="margin-bottom:1.5rem;">
+							<?php foreach ( $home_offers as $hoff ) :
+								$hpid   = (int) $hoff->place_id;
+								$hexp   = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $hoff->expires_at ) : substr( (string) $hoff->expires_at, 0, 10 );
+								?>
+								<article class="kq-card kq-offer-card">
+									<div class="kq-offer-head">
+										<span class="kq-badge kq-badge-rose">🏷 <?php echo esc_html( (string) $hoff->discount_label ); ?></span>
+										<?php if ( function_exists( 'kojaqom_label' ) ) : ?>
+											<span class="kq-badge <?php echo 'online' === (string) $hoff->offer_scope ? 'kq-badge-indigo' : 'kq-badge-teal'; ?>"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $hoff->offer_scope ) ); ?></span>
+										<?php endif; ?>
+									</div>
+									<h3 style="margin:0.6rem 0 0.25rem;font-size:1.02rem;"><?php echo esc_html( (string) $hoff->title ); ?></h3>
+									<div class="kq-offer-place">
+										<a href="<?php echo esc_url( get_permalink( $hpid ) ); ?>" style="font-weight:700;color:var(--kq-primary);"><?php echo esc_html( (string) $hoff->place_title ); ?></a>
+										<?php
+										if ( function_exists( 'kojaqom_render_place_ticks_html' ) ) {
+											echo kojaqom_render_place_ticks_html( $hpid, 'sm' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+										}
+										?>
+									</div>
+									<?php if ( '' !== trim( (string) $hoff->coupon_code ) ) : ?>
+										<div class="kq-coupon-box">
+											<code class="kq-coupon-code" dir="ltr"><?php echo esc_html( (string) $hoff->coupon_code ); ?></code>
+											<button type="button" class="kq-btn kq-btn-primary" style="padding:0.35rem 0.75rem;font-size:0.78rem;" data-kq-copy-coupon="<?php echo esc_attr( (string) $hoff->coupon_code ); ?>" data-offer-id="<?php echo esc_attr( (string) $hoff->id ); ?>">کپی کد</button>
+										</div>
+									<?php endif; ?>
+									<div class="kq-offer-foot">
+										<span class="kq-muted" style="font-size:0.78rem;">اعتبار تا <?php echo esc_html( $hexp ); ?></span>
+										<a class="kq-link" style="font-size:0.82rem;" href="<?php echo esc_url( get_permalink( $hpid ) ); ?>">جزئیات ←</a>
+									</div>
+								</article>
+							<?php endforeach; ?>
+						</div>
+					<?php endif; ?>
+					<?php if ( $q->have_posts() ) : ?>
+						<div class="kq-grid-3">
+							<?php while ( $q->have_posts() ) : $q->the_post(); ?>
+								<?php get_template_part( 'template-parts/places/card' ); ?>
+							<?php endwhile; wp_reset_postdata(); ?>
+						</div>
+					<?php endif; ?>
 				</div>
 			</section>
 			<?php
@@ -142,6 +297,7 @@ foreach ( $sections as $sec ) :
 				'post_type'      => 'kojaqom_place',
 				'post_status'    => 'publish',
 				'posts_per_page' => $limit,
+				'meta_query'     => array( $physical_clause ),
 			)
 		);
 		if ( $q->have_posts() ) :

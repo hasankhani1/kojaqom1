@@ -179,6 +179,15 @@ img { max-width: 100%; height: auto; display: block; }
 }
 .kq-badge-teal { background: #ccfbf1; color: #0f766e; }
 .kq-badge-amber { background: #fef3c7; color: #92400e; }
+.kq-badge-indigo { background: #e0e7ff; color: #3730a3; }
+.kq-online-fields-box {
+  background: #f8fafc;
+  border: 1px solid #c7d2fe;
+  border-radius: 14px;
+  padding: 1rem;
+}
+.kq-online-fields-box[hidden],
+[data-kq-physical-map-field][hidden] { display: none; }
 
 .kq-meta-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.85rem 0; }
 .kq-tag {
@@ -428,6 +437,78 @@ img { max-width: 100%; height: auto; display: block; }
 .kq-portal-gallery-del { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 999px; border: none; background: rgba(185, 28, 28, 0.92); color: #fff; font-weight: 700; cursor: pointer; line-height: 1; display: flex; align-items: center; justify-content: center; }
 .kq-portal-gallery-del:hover { background: #991b1b; }
 
+/* Physical vs Online Directory Switcher, Online Hero & 3-Col Online KPI Grid */
+.kq-dir-switch { display: inline-flex; flex-wrap: wrap; gap: 0.45rem; padding: 0.35rem; background: #f1f5f9; border: 1px solid var(--kq-border); border-radius: 12px; margin-bottom: 1.15rem; }
+.kq-dir-tab { display: inline-flex; align-items: center; justify-content: center; padding: 0.55rem 1.05rem; border-radius: 9px; border: none; background: transparent; color: #334155; font-family: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease; text-decoration: none; }
+.kq-dir-tab:hover { color: var(--kq-primary); background: rgba(255, 255, 255, 0.65); }
+.kq-dir-tab.is-active { background: #fff; color: var(--kq-primary); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08); }
+.kq-kpi-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kq-online-hero-card { border-right: 4px solid #4f46e5; background: linear-gradient(135deg, #ffffff 0%, #eef2ff 100%); }
+
+/* Blue & Gold Verification Ticks, Timed Discounts/Coupons, Collections & Dynamic Plan Quotas */
+.kq-badge-rose { background: #ffe4e6; color: #be123c; }
+.kq-badge-blue { background: #dbeafe; color: #1d4ed8; }
+.kq-badge-gold { background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); color: #92400e; border: 1px solid #f59e0b; }
+
+.kq-title-with-ticks { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; }
+.kq-ticks { display: inline-flex; align-items: center; gap: 0.22rem; vertical-align: middle; }
+.kq-tick { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1; }
+.kq-tick svg { display: block; }
+.kq-tick-blue { color: #2563eb; }
+.kq-tick-gold { color: #d97706; filter: drop-shadow(0 1px 2px rgba(217, 119, 6, 0.25)); }
+
+.kq-plan-perks-strip { display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin-top: 0.75rem; padding: 0.55rem 0.85rem; background: #f8fafc; border: 1px solid var(--kq-border); border-radius: 10px; font-size: 0.82rem; color: #475569; }
+.kq-plan-perks-strip strong { color: #0f172a; }
+
+.kq-plan-quotas { list-style: none; margin: 0.75rem 0; padding: 0.75rem 0.85rem; background: #f8fafc; border: 1px solid var(--kq-border); border-radius: 12px; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.84rem; }
+.kq-plan-quotas li { color: #334155; font-weight: 600; }
+.kq-plan-quotas li.is-gold { color: #b45309; font-weight: 800; }
+.kq-plan-quotas li.is-blue { color: #1d4ed8; font-weight: 800; }
+
+.kq-offer-card { display: flex; flex-direction: column; justify-content: space-between; border-top: 3px solid #e11d48; }
+.kq-offer-head { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.kq-offer-place { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; font-size: 0.88rem; }
+.kq-offer-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-top: 0.85rem; padding-top: 0.65rem; border-top: 1px dashed var(--kq-border); }
+.kq-coupon-box { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.7rem; padding: 0.45rem 0.65rem; background: #fff1f2; border: 1.5px dashed #fb7185; border-radius: 10px; }
+.kq-coupon-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.92rem; font-weight: 800; letter-spacing: 0.06em; color: #9f1239; background: #fff; padding: 0.2rem 0.55rem; border-radius: 6px; border: 1px solid #fecdd3; }
+
+.kq-place-offers-box { border-right: 4px solid #e11d48; background: linear-gradient(135deg, #ffffff 0%, #fff1f2 100%); }
+.kq-place-offers-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.kq-offer-inline-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.85rem; padding: 0.85rem 1rem; background: #fff; border: 1px solid #fecdd3; border-radius: 12px; }
+
+/* Business Portal Real Page Views 14-Day Chart */
+.kq-views-panel { border-right: 4px solid var(--kq-primary); }
+.kq-views-chart { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 0.35rem; align-items: end; padding: 0.9rem 0.65rem 0.5rem; background: #f8fafc; border: 1px solid var(--kq-border); border-radius: 12px; overflow-x: auto; }
+.kq-views-bar-col { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; min-width: 28px; }
+.kq-views-bar-val { font-size: 0.7rem; font-weight: 700; color: var(--kq-primary-dark); min-height: 1rem; }
+.kq-views-bar-track { width: 100%; max-width: 24px; height: 84px; background: #e2e8f0; border-radius: 6px; display: flex; align-items: flex-end; overflow: hidden; }
+.kq-views-bar-fill { width: 100%; background: #cbd5e1; border-radius: 6px 6px 0 0; transition: height 0.25s ease; }
+.kq-views-bar-fill.has-val { background: linear-gradient(180deg, #14b8a6 0%, #0f766e 100%); }
+.kq-views-bar-lbl { font-size: 0.68rem; color: var(--kq-muted); white-space: nowrap; }
+
+/* Related Blog & Magazine Articles on Single Place Page */
+.kq-related-articles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.95rem; margin-top: 0.75rem; }
+.kq-related-article-card { display: flex; flex-direction: column; background: #f8fafc; border: 1px solid var(--kq-border); border-radius: 12px; overflow: hidden; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+.kq-related-article-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.25); }
+.kq-related-article-thumb { display: block; height: 132px; overflow: hidden; background: #e2e8f0; }
+.kq-related-article-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.kq-related-article-body { padding: 0.85rem; flex: 1; display: flex; flex-direction: column; }
+
+/* KojaQom Native Offline Tile Map Engine (Zero-Leaflet) */
+.kq-nmap-root { position: relative; overflow: hidden; background: #e5ecea; user-select: none; touch-action: none; cursor: grab; }
+.kq-nmap-root.is-dragging { cursor: grabbing; }
+.kq-nmap-tiles, .kq-nmap-markers, .kq-nmap-popup-layer { position: absolute; inset: 0; pointer-events: none; }
+.kq-nmap-tile { position: absolute; width: 256px; height: 256px; max-width: none !important; border: 0; pointer-events: none; }
+.kq-nmap-pin { position: absolute; transform: translate(-50%, -100%); pointer-events: auto; border: 0; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.kq-nmap-pin.kq-pin-std { width: 26px; height: 26px; }
+.kq-nmap-pin.kq-pin-vip { width: 34px; height: 34px; }
+.kq-nmap-controls { position: absolute; top: 10px; left: 10px; z-index: 30; display: flex; flex-direction: column; gap: 4px; pointer-events: auto; }
+.kq-nmap-ctrl-btn { width: 32px; height: 32px; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; color: #0f172a; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14); }
+.kq-nmap-ctrl-btn:hover { background: #f0fdfa; color: #0f766e; }
+.kq-nmap-attr { position: absolute; bottom: 4px; right: 6px; z-index: 25; font-size: 10px; padding: 2px 6px; background: rgba(255, 255, 255, 0.86); color: #334155; border-radius: 6px; pointer-events: none; }
+.kq-nmap-popup { position: absolute; transform: translate(-50%, -100%); z-index: 40; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 12px 14px; box-shadow: 0 14px 30px -10px rgba(15, 23, 42, 0.35); pointer-events: auto; max-width: 270px; }
+.kq-nmap-popup-close { position: absolute; top: 6px; left: 6px; border: 0; background: #f1f5f9; color: #334155; width: 22px; height: 22px; border-radius: 999px; cursor: pointer; font-weight: 700; line-height: 1; }
+
 /* Responsive */
 @media (max-width: 960px) {
   .kq-nav { display: none; }
@@ -436,17 +517,35 @@ img { max-width: 100%; height: auto; display: block; }
     grid-template-columns: 1fr;
   }
   .kq-filter-bar input[type="search"] { grid-column: auto; }
-  .kq-grid-3, .kq-cat-grid, .kq-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kq-grid-3, .kq-cat-grid, .kq-kpi-grid, .kq-kpi-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kq-hood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kq-promo-banner { flex-direction: column; align-items: flex-start; }
 }
 
 @media (max-width: 600px) {
-  .kq-grid-3, .kq-cat-grid, .kq-kpi-grid, .kq-form-grid { grid-template-columns: 1fr; }
+  .kq-grid-3, .kq-cat-grid, .kq-kpi-grid, .kq-kpi-grid-3, .kq-form-grid { grid-template-columns: 1fr; }
   .kq-hours-edit-row { grid-template-columns: 1fr 1fr; }
   .kq-hours-edit-row strong { grid-column: 1 / -1; }
   .kq-hours-edit-row span:not(.kq-check-inline span) { display: none; }
 }
+
+.kq-badge-danger { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+.kq-locked-header { border: 1px solid #fecaca; background: linear-gradient(135deg, #fff, #fff5f5); }
+.kq-lock-banner { background: #fff1f2; border: 1px solid #fecdd3; border-right: 4px solid #dc2626; }
+.kq-lock-modules { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.kq-lock-chip { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.32rem 0.7rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+.kq-lock-chip.is-locked { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; }
+.kq-lock-chip.is-open { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
+.kq-login-business-cta { margin-top: 1.25rem; padding-top: 1.1rem; border-top: 1px dashed var(--kq-border); text-align: center; }
+.kq-btn-danger-outline { background: #fff5f5; color: #b91c1c; border: 1px solid #fecaca; }
+.kq-btn-danger-outline:hover { background: #fee2e2; color: #991b1b; border-color: #f87171; }
+.kq-report-target-strip { display: flex; justify-content: space-between; align-items: center; gap: 0.85rem; flex-wrap: wrap; padding: 0.9rem 1rem; margin-bottom: 1rem; background: #fff1f2; border: 1px solid #fecdd3; border-right: 4px solid #dc2626; border-radius: 12px; }
+.kq-tickets-list { display: flex; flex-direction: column; gap: 0.85rem; }
+.kq-ticket-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.65rem; flex-wrap: wrap; margin-bottom: 0.65rem; }
+.kq-ticket-msgs { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.6rem; }
+.kq-msg { padding: 0.65rem 0.85rem; border-radius: 10px; background: #fff; border: 1px solid #e2e8f0; font-size: 0.88rem; }
+.kq-msg.is-admin { background: #f0fdfa; border-right: 3px solid var(--kq-primary); }
+.kq-msg p { margin: 0.35rem 0 0; }
 
 @media print {
   body * { visibility: hidden; }

@@ -18,7 +18,7 @@ set_error_handler(
 	}
 );
 
-define( 'ABSPATH', __DIR__ . '/wp-stub/' );
+define( 'ABSPATH', sys_get_temp_dir() . '/kojaqom-wp-stub-' . getmypid() . '/' );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'HOUR_IN_SECONDS', 3600 );
 define( 'DAY_IN_SECONDS', 86400 );
@@ -49,7 +49,11 @@ class WP_Post { public int $ID = 1; }
 class WP_Term { public int $term_id = 1; public string $name = ''; public string $slug = ''; public string $description = ''; }
 class WP_Query {}
 class WP_User { public int $ID = 1; public array $roles = array( 'administrator' ); public string $display_name = 'Admin'; public string $user_email = 'admin@kojaqom.ir'; }
-class WP_REST_Request { public function get_param( string $k ) { return null; } }
+class WP_REST_Request {
+	private array $params;
+	public function __construct( array $params = array() ) { $this->params = $params; }
+	public function get_param( string $k ) { return $this->params[ $k ] ?? null; }
+}
 class WP_REST_Response { public function __construct( public $data = null, public int $status = 200 ) {} }
 
 class WPDB_Stub {
@@ -118,6 +122,14 @@ function esc_url_raw( string $u ): string { return filter_var( $u, FILTER_SANITI
 function wp_kses_post( string $h ): string { return strip_tags( $h, '<p><strong><em><ul><ol><li><br><a>' ); }
 function wp_unslash( $v ) { return $v; }
 function absint( $v ): int { return abs( (int) $v ); }
+function is_user_logged_in(): bool { return false; }
+function get_permalink( $post = 0 ): string { return 'https://kojaqom.ir/?p=' . ( is_object( $post ) ? (int) $post->ID : (int) $post ); }
+function add_query_arg( $k, $v = '', string $url = '' ): string { return $url . ( false === strpos( $url, '?' ) ? '?' : '&' ) . rawurlencode( (string) $k ) . '=' . rawurlencode( (string) $v ); }
+function esc_attr( string $s ): string { return htmlspecialchars( $s, ENT_QUOTES, 'UTF-8' ); }
+function esc_url( string $u ): string { return filter_var( $u, FILTER_SANITIZE_URL ) ?: ''; }
+function wp_login_form( array $args = array() ): void { echo '<form class="loginform"><button>' . esc_html( (string) ( $args['label_log_in'] ?? 'ورود' ) ) . '</button></form>'; }
+function wp_lostpassword_url( string $redirect = '' ): string { return 'https://kojaqom.ir/wp-login.php?action=lostpassword'; }
+function wp_registration_url(): string { return 'https://kojaqom.ir/wp-login.php?action=register'; }
 
 // Load Plugin & Theme functions.
 require_once dirname( __DIR__ ) . '/kojaqom-core/kojaqom-core.php';
@@ -182,7 +194,17 @@ $label_ok = ( 'موفق' === kojaqom_label( 'payment_status', 'paid' ) )
 	&& ( 'موفق' === kojaqom_label( 'log_status', 'ok' ) )
 	&& ( 'پیش‌رو' === kojaqom_label( 'event_status', 'upcoming' ) )
 	&& ( 'در حال انجام' === kojaqom_label( 'task_status', 'in_progress' ) )
-	&& ( '' !== kojaqom_ui( 'explore', 'type_business' ) );
+	&& ( 'کسب‌وکار آنلاین قم' === kojaqom_label( 'place_type', 'online_business' ) )
+	&& ( 'ارسال به قم و سراسر کشور' === kojaqom_label( 'delivery_scope', 'qom_and_iran' ) )
+	&& ( 'برگزیده کسب‌وکارهای آنلاین' === kojaqom_label( 'campaign_slot', 'online_featured' ) )
+	&& ( 'جایگاه ویژه آنلاین (VIP)' === kojaqom_label( 'campaign_slot', 'online_vip' ) )
+	&& ( 'فعال' === kojaqom_label( 'offer_status', 'active' ) )
+	&& ( 'حضوری و آنلاین' === kojaqom_label( 'offer_scope', 'both' ) )
+	&& ( 'کسب‌وکارهای آنلاین قم' === kojaqom_label( 'collection_scope', 'online' ) )
+	&& ( 'درخواست اتصال مطالب وبلاگ به صفحه کسب‌وکار' === kojaqom_label( 'ticket_category', 'blog_link_request' ) )
+	&& ( 'درخواست رفع مسدودیت و بررسی تخلف' === kojaqom_label( 'ticket_category', 'unblock_appeal' ) )
+	&& ( '' !== kojaqom_ui( 'explore', 'type_business' ) )
+	&& ( '' !== kojaqom_ui( 'explore', 'type_online' ) );
 
 // Test Zibal & ZarinPal gateway availability and Iranian mobile normalization for Melipayamak/Kavenegar.
 update_option(
@@ -245,20 +267,150 @@ $sig_ok       = ( strlen( $cb_token ) >= 16 )
 	&& hash_equals( $sig_valid, kojaqom_sign_payment_callback( 7, 42, 'vip', 450000, $cb_token ) )
 	&& ! hash_equals( $sig_valid, $sig_tampered );
 
+// Test online business separate plan defaults & portal mode helpers.
+$site_defs  = kojaqom_get_site_settings();
+$online_ok  = ( (int) ( $site_defs['online_featured_plan_price'] ?? 0 ) > 0 )
+	&& ( (int) ( $site_defs['online_vip_plan_price'] ?? 0 ) > 0 )
+	&& ( (int) $site_defs['online_featured_plan_price'] !== (int) $site_defs['featured_plan_price'] )
+	&& ( (int) $site_defs['online_vip_plan_price'] !== (int) $site_defs['vip_plan_price'] )
+	&& function_exists( 'kojaqom_is_online_place' )
+	&& function_exists( 'kojaqom_get_place_plan_price' )
+	&& function_exists( 'kojaqom_get_owner_business_mode' );
+
+// Test Dynamic Plan Entitlements Matrix sanitization & Blue/Gold Ticks helpers.
+$ent_def = kojaqom_get_plan_entitlements();
+$ent_san = kojaqom_sanitize_plan_entitlements(
+	array(
+		'physical_featured' => array(
+			'duration_days'          => 60,
+			'max_gallery'            => 12,
+			'max_branches'           => 5,
+			'max_offers'             => 4,
+			'can_reply_reviews'      => 1,
+			'can_urgent_ticket'      => 1,
+			'has_gold_tick'          => 1,
+			'has_blue_tick_included' => 1,
+		),
+		'online_vip'        => array(
+			'duration_days' => 999,
+			'max_branches'  => 9,
+			'has_gold_tick' => 1,
+		),
+	)
+);
+$ent_ok  = ( 6 === count( $ent_def ) )
+	&& ( 1 === (int) $ent_def['physical_vip']['has_gold_tick'] )
+	&& ( 1 === (int) $ent_def['online_vip']['has_gold_tick'] )
+	&& ( 0 === (int) $ent_def['physical_free']['has_gold_tick'] )
+	&& ( 60 === (int) $ent_san['physical_featured']['duration_days'] )
+	&& ( 1 === (int) $ent_san['physical_featured']['has_gold_tick'] )
+	&& ( 1 === (int) $ent_san['physical_featured']['has_blue_tick_included'] )
+	&& ( 365 === (int) $ent_san['online_vip']['duration_days'] )
+	&& ( 0 === (int) $ent_san['online_vip']['max_branches'] )
+	&& function_exists( 'kojaqom_get_place_ticks' )
+	&& function_exists( 'kojaqom_render_place_ticks_html' )
+	&& function_exists( 'kojaqom_get_active_offers_for_place' );
+
+// Test Real Views Analytics, Blog Link Resolver, and Offline Qom Province Map Engine & Security.
+$bot_ok = true;
+$_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+$bot_ok = $bot_ok && kojaqom_is_bot_request();
+$_SERVER['HTTP_USER_AGENT'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
+$bot_ok = $bot_ok && ! kojaqom_is_bot_request();
+$analytics_blog_ok = $bot_ok
+	&& ( false !== strpos( $GLOBALS['__wp']['db_sql'], 'kojaqom_place_daily_stats' ) )
+	&& function_exists( 'kojaqom_record_place_metric' )
+	&& function_exists( 'kojaqom_get_owner_views_analytics' )
+	&& function_exists( 'kojaqom_get_related_blog_posts' )
+	&& function_exists( 'kojaqom_resolve_internal_blog_ids_from_text' );
+
+$map_san = kojaqom_sanitize_map_settings(
+	array(
+		'engine'          => 'native_offline',
+		'source'          => 'offline_local',
+		'region_preset'   => 'qom_region',
+		'custom_tile_url' => 'http://127.0.0.1/{z}/{x}/{y}.png',
+		'min_zoom'        => 8,
+		'max_zoom'        => 15,
+		'default_zoom'    => 13,
+	)
+);
+$qom_tile = kojaqom_latlng_to_tile_xy( 34.6416, 50.8789, 12 );
+$qom_est  = kojaqom_enumerate_preset_tiles( 'qom_province', 9, 11, true );
+$png_sig  = "\x89PNG\r\n\x1a\n" . str_repeat( "\x00", 32 );
+$offline_map_ok = ( 'native_offline' === $map_san['engine'] )
+	&& ( 'offline_local' === $map_san['source'] )
+	&& ( 'qom_region' === $map_san['region_preset'] )
+	&& ( '' === $map_san['custom_tile_url'] )
+	&& kojaqom_is_safe_tile_template_url( 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', false )
+	&& ! kojaqom_is_safe_tile_template_url( 'http://tile.openstreetmap.org/{z}/{x}/{y}.png', false )
+	&& ! kojaqom_is_safe_tile_template_url( 'https://localhost/{z}/{x}/{y}.png', false )
+	&& ! kojaqom_is_safe_tile_template_url( 'https://192.168.1.10/{z}/{x}/{y}.png', false )
+	&& ( $qom_tile['x'] > 2000 && $qom_tile['y'] > 1000 )
+	&& ( (int) ( $qom_est['total_tiles'] ?? 0 ) > 0 )
+	&& kojaqom_is_valid_tile_image_bytes( $png_sig )
+	&& ! kojaqom_is_valid_tile_image_bytes( '<?php echo 1; ?>' )
+	&& function_exists( 'kojaqom_get_frontend_map_config' )
+	&& function_exists( 'kojaqom_extract_offline_map_zip' );
+
+// Test Violation Block, Locked Portal (Open Tickets), Confidential Staff Note Boundary & Header Cleanup.
+$active_owner_stub   = (object) array( 'id' => 10, 'portal_enabled' => 1, 'is_blocked' => 0 );
+$blocked_owner_stub  = (object) array( 'id' => 11, 'portal_enabled' => 1, 'is_blocked' => 1, 'internal_violation_note' => 'گزارش محرمانه تخلف' );
+$disabled_owner_stub = (object) array( 'id' => 12, 'portal_enabled' => 0, 'is_blocked' => 0 );
+$header_src          = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/header.php' );
+$block_and_ux_ok     = ( false !== strpos( $GLOBALS['__wp']['db_sql'], 'internal_violation_note' ) )
+	&& ( false !== strpos( $GLOBALS['__wp']['db_sql'], 'is_blocked' ) )
+	&& kojaqom_is_owner_portal_active( $active_owner_stub )
+	&& ! kojaqom_is_owner_blocked( $active_owner_stub )
+	&& kojaqom_can_owner_use_tickets( $active_owner_stub )
+	&& ! kojaqom_is_owner_portal_active( $blocked_owner_stub )
+	&& kojaqom_is_owner_blocked( $blocked_owner_stub )
+	&& kojaqom_can_owner_use_tickets( $blocked_owner_stub )
+	&& ! kojaqom_is_owner_portal_active( $disabled_owner_stub )
+	&& ! kojaqom_can_owner_use_tickets( $disabled_owner_stub )
+	&& ( null === kojaqom_get_place_confidential_block_info( 1 ) )
+	&& function_exists( 'kojaqom_sync_owner_block_state' )
+	&& function_exists( 'kojaqom_is_place_blocked' )
+	&& function_exists( 'kojaqom_get_blocked_place_ids' )
+	&& ( false === strpos( $header_src, 'btn_submit' ) )
+	&& ( false === strpos( $header_src, 'submit-place' ) );
+
+// Test Citizen Business Violation Report Button, Login Gate & Authenticated Ticket API.
+$single_place_src   = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/single-kojaqom_place.php' );
+$viol_reasons       = function_exists( 'kojaqom_get_violation_report_reasons' ) ? kojaqom_get_violation_report_reasons() : array();
+$guest_ticket_html  = function_exists( 'kojaqom_shortcode_user_tickets' ) ? kojaqom_shortcode_user_tickets() : '';
+$unauth_create_resp = function_exists( 'kojaqom_rest_user_create_ticket' ) ? kojaqom_rest_user_create_ticket( new WP_REST_Request( array( 'place_id' => 1, 'body' => 'تست گزارش تخلف کاربر' ) ) ) : null;
+$unauth_reply_resp  = function_exists( 'kojaqom_rest_user_reply_ticket' ) ? kojaqom_rest_user_reply_ticket( new WP_REST_Request( array( 'id' => 1, 'body' => 'پاسخ تست' ) ) ) : null;
+$user_viol_ok       = ( false !== strpos( $GLOBALS['__wp']['db_sql'], 'reporter_user_id' ) )
+	&& ( 'گزارش تخلف کسب‌وکار (کاربر عادی)' === kojaqom_label( 'ticket_category', 'violation_report' ) )
+	&& ( 'تیکت پشتیبانی کاربر' === kojaqom_label( 'ticket_category', 'user_support' ) )
+	&& ( count( $viol_reasons ) >= 5 && isset( $viol_reasons['fraud_scam'] ) )
+	&& ( false !== strpos( $single_place_src, 'data-kq-report-violation-btn' ) )
+	&& ( false !== strpos( $single_place_src, 'report_place' ) )
+	&& ( false !== strpos( $guest_ticket_html, 'ورود و ادامه به صفحه تیکت' ) )
+	&& ( $unauth_create_resp instanceof WP_REST_Response && 401 === $unauth_create_resp->status )
+	&& ( $unauth_reply_resp instanceof WP_REST_Response && 401 === $unauth_reply_resp->status );
+
 // Assertions.
 $checks = array(
-	'CPTs (3)'              => array( count( $GLOBALS['__wp']['cpts'] ), 3 ),
+	'CPTs (4)'              => array( count( $GLOBALS['__wp']['cpts'] ), 4 ),
 	'Taxonomies (3)'        => array( count( $GLOBALS['__wp']['taxonomies'] ), 3 ),
 	'Roles (5)'             => array( count( $GLOBALS['__wp']['roles'] ), 5 ),
-	'Shortcodes (12)'       => array( count( $GLOBALS['__wp']['shortcodes'] ), 12 ),
-	'Auto-Pages (12)'       => array( count( $GLOBALS['__wp']['pages'] ), 12 ),
-	'REST Routes (22)'      => array( count( $GLOBALS['__wp']['rest'] ), 22 ),
+	'Shortcodes (14)'       => array( count( $GLOBALS['__wp']['shortcodes'] ), 14 ),
+	'Auto-Pages (14)'       => array( count( $GLOBALS['__wp']['pages'] ), 14 ),
+	'REST Routes (30)'      => array( count( $GLOBALS['__wp']['rest'] ), 30 ),
 	'Admin Menus (10)'      => array( count( $GLOBALS['__wp']['menus'] ), 10 ),
-	'SQL Tables (11)'       => array( substr_count( $GLOBALS['__wp']['db_sql'], 'CREATE TABLE' ), 11 ),
+	'SQL Tables (13)'       => array( substr_count( $GLOBALS['__wp']['db_sql'], 'CREATE TABLE' ), 13 ),
 	'Pages CMS Tabs (14)'   => array( count( kojaqom_get_pages_editor_schema() ), 14 ),
 	'Pages CMS Roundtrip'   => array( $cms_roundtrip_ok ? 1 : 0, 1 ),
 	'Jalali Date Helper'    => array( $jalali_ok ? 1 : 0, 1 ),
 	'Persian Labels Helper' => array( $label_ok ? 1 : 0, 1 ),
+	'Online Plans & Modes'  => array( $online_ok ? 1 : 0, 1 ),
+	'Plan Matrix & Ticks'   => array( $ent_ok ? 1 : 0, 1 ),
+	'Views & Blog Linking'  => array( $analytics_blog_ok ? 1 : 0, 1 ),
+	'Offline Qom Map Pack'  => array( $offline_map_ok ? 1 : 0, 1 ),
+	'Violation Block & UX'  => array( $block_and_ux_ok ? 1 : 0, 1 ),
+	'User Violation Report' => array( $user_viol_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
 	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),
@@ -271,7 +423,7 @@ $checks = array(
 );
 
 $failed = 0;
-echo "=== KojaQom PHP Runtime Smoke Test (v2.3.0) ===\n";
+echo "=== KojaQom PHP Runtime Smoke Test (v2.7.0) ===\n";
 foreach ( $checks as $label => $pair ) {
 	$ok = $pair[0] === $pair[1];
 	echo sprintf( "[%s] %-19s actual=%d expected=%d\n", $ok ? 'PASS' : 'FAIL', $label, $pair[0], $pair[1] );

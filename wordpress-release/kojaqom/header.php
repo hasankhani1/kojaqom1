@@ -11,18 +11,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 $settings      = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
 $site_title    = $settings['site_title'] ?? get_bloginfo( 'name' );
-$map_url       = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'map', 'qom-map' ) : home_url( '/qom-map/' );
-$submit_url    = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'submit_place', 'submit-place' ) : home_url( '/submit-place/' );
-$portal_url    = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'business_portal', 'business-portal' ) : home_url( '/business-portal/' );
-$offers_url    = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'offers', 'special-offers' ) : home_url( '/special-offers/' );
-$bookmarks_url = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'bookmarks', 'bookmarks' ) : home_url( '/bookmarks/' );
-$account_url   = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'account', 'my-account' ) : home_url( '/my-account/' );
+$online_url      = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'online_businesses', 'online-businesses' ) : home_url( '/online-businesses/' );
+$map_url         = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'map', 'qom-map' ) : home_url( '/qom-map/' );
+$portal_url      = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'business_portal', 'business-portal' ) : home_url( '/business-portal/' );
+$offers_url      = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'offers', 'special-offers' ) : home_url( '/special-offers/' );
+$collections_url = get_post_type_archive_link( 'kojaqom_collection' ) ?: home_url( '/collections/' );
+$bookmarks_url   = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'bookmarks', 'bookmarks' ) : home_url( '/bookmarks/' );
+$account_url     = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'account', 'my-account' ) : home_url( '/my-account/' );
 
-$show_portal    = kojaqom_ui_flag( 'header', 'show_portal_btn', true );
-$show_submit    = kojaqom_ui_flag( 'header', 'show_submit_btn', true );
-$show_offers    = kojaqom_ui_flag( 'header', 'show_offers_nav', true );
-$show_bookmarks = kojaqom_ui_flag( 'header', 'show_bookmarks_nav', true );
-$show_account   = kojaqom_ui_flag( 'header', 'show_account_nav', true );
+$show_online      = kojaqom_ui_flag( 'header', 'show_online_nav', true );
+$show_collections = kojaqom_ui_flag( 'header', 'show_collections_nav', true );
+$show_portal      = kojaqom_ui_flag( 'header', 'show_portal_btn', true );
+$show_offers      = kojaqom_ui_flag( 'header', 'show_offers_nav', true );
+$show_bookmarks   = kojaqom_ui_flag( 'header', 'show_bookmarks_nav', true );
+$show_account     = kojaqom_ui_flag( 'header', 'show_account_nav', true );
 ?>
 <!doctype html>
 <html <?php language_attributes(); ?> dir="rtl">
@@ -65,6 +67,12 @@ $show_account   = kojaqom_ui_flag( 'header', 'show_account_nav', true );
 			<?php else : ?>
 				<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_home', 'صفحه نخست' ) ); ?></a>
 				<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_places', 'کاوش مکان‌ها' ) ); ?></a>
+				<?php if ( $show_online ) : ?>
+					<a href="<?php echo esc_url( $online_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_online_businesses', 'کسب‌وکارهای آنلاین' ) ); ?></a>
+				<?php endif; ?>
+				<?php if ( $show_collections ) : ?>
+					<a href="<?php echo esc_url( $collections_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_collections', 'کالکشن‌های قم' ) ); ?></a>
+				<?php endif; ?>
 				<a href="<?php echo esc_url( $map_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_map', 'نقشه قم' ) ); ?></a>
 				<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_event' ) ?: home_url( '/events/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_events', 'رویدادها' ) ); ?></a>
 				<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_article' ) ?: home_url( '/guides/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_articles', 'مجله شهری' ) ); ?></a>
@@ -83,9 +91,6 @@ $show_account   = kojaqom_ui_flag( 'header', 'show_account_nav', true );
 		<div class="kq-header-actions">
 			<?php if ( $show_portal ) : ?>
 				<a class="kq-btn kq-btn-outline" href="<?php echo esc_url( $portal_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'btn_portal', 'پنل کسب‌وکار' ) ); ?></a>
-			<?php endif; ?>
-			<?php if ( $show_submit ) : ?>
-				<a class="kq-btn kq-btn-primary" href="<?php echo esc_url( $submit_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'btn_submit', '+ ثبت مکان' ) ); ?></a>
 			<?php endif; ?>
 			<button type="button" class="kq-mobile-toggle" id="kq-mobile-menu-btn" aria-label="باز کردن منو">☰</button>
 		</div>
@@ -106,6 +111,12 @@ $show_account   = kojaqom_ui_flag( 'header', 'show_account_nav', true );
 		<?php else : ?>
 			<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_home', 'صفحه نخست' ) ); ?></a>
 			<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_places', 'کاوش مکان‌ها' ) ); ?></a>
+			<?php if ( $show_online ) : ?>
+				<a href="<?php echo esc_url( $online_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_online_businesses', 'کسب‌وکارهای آنلاین' ) ); ?></a>
+			<?php endif; ?>
+			<?php if ( $show_collections ) : ?>
+				<a href="<?php echo esc_url( $collections_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_collections', 'کالکشن‌های قم' ) ); ?></a>
+			<?php endif; ?>
 			<a href="<?php echo esc_url( $map_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_map', 'نقشه قم' ) ); ?></a>
 			<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_event' ) ?: home_url( '/events/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_events', 'رویدادها' ) ); ?></a>
 			<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_article' ) ?: home_url( '/guides/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_articles', 'مجله شهری' ) ); ?></a>
@@ -121,9 +132,6 @@ $show_account   = kojaqom_ui_flag( 'header', 'show_account_nav', true );
 		<?php endif; ?>
 		<?php if ( $show_portal ) : ?>
 			<a href="<?php echo esc_url( $portal_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'btn_portal', 'پنل کسب‌وکار' ) ); ?></a>
-		<?php endif; ?>
-		<?php if ( $show_submit ) : ?>
-			<a href="<?php echo esc_url( $submit_url ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'btn_submit', '+ ثبت مکان' ) ); ?></a>
 		<?php endif; ?>
 	</div>
 </header>

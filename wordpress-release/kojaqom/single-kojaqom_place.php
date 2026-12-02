@@ -13,20 +13,40 @@ get_header();
 
 while ( have_posts() ) :
 	the_post();
-	$pid        = get_the_ID();
-	$address    = (string) get_post_meta( $pid, '_kojaqom_address', true );
-	$phone      = (string) get_post_meta( $pid, '_kojaqom_phone', true );
-	$website    = (string) get_post_meta( $pid, '_kojaqom_website', true );
-	$instagram  = (string) get_post_meta( $pid, '_kojaqom_instagram', true );
-	$telegram   = (string) get_post_meta( $pid, '_kojaqom_telegram', true );
-	$whatsapp   = (string) get_post_meta( $pid, '_kojaqom_whatsapp', true );
-	$eitaa      = (string) get_post_meta( $pid, '_kojaqom_eitaa', true );
-	$lat        = (float) ( get_post_meta( $pid, '_kojaqom_lat', true ) ?: 34.6416 );
-	$lng        = (float) ( get_post_meta( $pid, '_kojaqom_lng', true ) ?: 50.8789 );
-	$rating     = (float) get_post_meta( $pid, '_kojaqom_rating', true );
-	$price      = (string) get_post_meta( $pid, '_kojaqom_price_level', true );
-	$is_promo   = (bool) get_post_meta( $pid, '_kojaqom_is_promoted', true );
-	$owner_id   = (int) get_post_meta( $pid, '_kojaqom_owner_id', true );
+	$pid           = get_the_ID();
+	$is_blocked_pl = function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $pid );
+	if ( $is_blocked_pl && ! current_user_can( 'kojaqom_access_crm' ) ) :
+		?>
+		<section class="kq-section kq-container">
+			<div class="kq-card" style="max-width:680px;margin:2rem auto;text-align:center;">
+				<span class="kq-badge kq-badge-danger">موقتاً غیرفعال</span>
+				<h1 style="margin:0.75rem 0 0.45rem;font-size:1.45rem;">این کسب‌وکار در حال حاضر در دسترس نیست</h1>
+				<p class="kq-muted" style="margin:0 0 1.25rem;">نمایش عمومی صفحه این کسب‌وکار توسط مدیریت سامانه موقتاً متوقف شده است.</p>
+				<a class="kq-btn kq-btn-primary" href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/' ) ); ?>">بازگشت به کاوش کسب‌وکارهای قم</a>
+			</div>
+		</section>
+		<?php
+		continue;
+	endif;
+	$staff_blk_info = $is_blocked_pl && function_exists( 'kojaqom_get_place_confidential_block_info' )
+		? kojaqom_get_place_confidential_block_info( $pid )
+		: null;
+	$place_type     = (string) ( get_post_meta( $pid, '_kojaqom_place_type', true ) ?: 'business' );
+	$is_online      = ( 'online_business' === $place_type );
+	$delivery_scope = (string) get_post_meta( $pid, '_kojaqom_delivery_scope', true );
+	$address        = (string) get_post_meta( $pid, '_kojaqom_address', true );
+	$phone          = (string) get_post_meta( $pid, '_kojaqom_phone', true );
+	$website        = (string) get_post_meta( $pid, '_kojaqom_website', true );
+	$instagram      = (string) get_post_meta( $pid, '_kojaqom_instagram', true );
+	$telegram       = (string) get_post_meta( $pid, '_kojaqom_telegram', true );
+	$whatsapp       = (string) get_post_meta( $pid, '_kojaqom_whatsapp', true );
+	$eitaa          = (string) get_post_meta( $pid, '_kojaqom_eitaa', true );
+	$lat            = (float) ( get_post_meta( $pid, '_kojaqom_lat', true ) ?: 34.6416 );
+	$lng            = (float) ( get_post_meta( $pid, '_kojaqom_lng', true ) ?: 50.8789 );
+	$rating         = (float) get_post_meta( $pid, '_kojaqom_rating', true );
+	$price          = (string) get_post_meta( $pid, '_kojaqom_price_level', true );
+	$is_promo       = (bool) get_post_meta( $pid, '_kojaqom_is_promoted', true );
+	$owner_id       = (int) get_post_meta( $pid, '_kojaqom_owner_id', true );
 	$hours_raw  = (string) get_post_meta( $pid, '_kojaqom_working_hours', true );
 	$hours      = json_decode( $hours_raw, true );
 	$open_now   = kojaqom_is_place_open_now( $pid );
@@ -54,13 +74,33 @@ while ( have_posts() ) :
 		'thursday'  => 'پنج‌شنبه',
 		'friday'    => 'جمعه',
 	);
-	$closed_lbl = kojaqom_ui( 'place_detail', 'closed_day_label', 'تعطیل' );
+	$closed_lbl   = kojaqom_ui( 'place_detail', 'closed_day_label', 'تعطیل' );
+	$place_ticks  = function_exists( 'kojaqom_get_place_ticks' ) ? kojaqom_get_place_ticks( $pid ) : array( 'blue' => false, 'gold' => false );
+	$ticks_lg      = function_exists( 'kojaqom_render_place_ticks_html' ) ? kojaqom_render_place_ticks_html( $pid, 'lg' ) : '';
+	$place_offers  = function_exists( 'kojaqom_get_active_offers_for_place' ) ? kojaqom_get_active_offers_for_place( $pid, 5 ) : array();
+	$related_blogs = function_exists( 'kojaqom_get_related_blog_posts' ) ? kojaqom_get_related_blog_posts( $pid ) : array();
 	?>
 	<article class="kq-section kq-container" data-kq-place-id="<?php echo esc_attr( (string) $pid ); ?>">
+		<?php if ( is_array( $staff_blk_info ) ) : ?>
+			<div class="kq-card kq-lock-banner" style="margin-bottom:1.15rem;">
+				<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+					<strong style="color:#991b1b;">🔒 پیش‌نمایش اختصاصی ادمین/اپراتور: این کسب‌وکار مسدود (بلاک) است و برای عموم نمایش داده نمی‌شود</strong>
+					<a class="kq-btn kq-btn-outline" style="padding:0.35rem 0.75rem;font-size:0.82rem;" href="<?php echo esc_url( admin_url( 'admin.php?page=kojaqom-crm-owners&blocked=1' ) ); ?>">مدیریت در CRM ←</a>
+				</div>
+				<p style="margin:0.5rem 0 0;color:#450a0a;white-space:pre-line;">
+					<strong>پیام محرمانه تخلف:</strong>
+					<?php echo esc_html( '' !== (string) ( $staff_blk_info['note'] ?? '' ) ? (string) $staff_blk_info['note'] : 'توضیح محرمانه‌ای ثبت نشده است.' ); ?>
+				</p>
+			</div>
+		<?php endif; ?>
 		<nav class="kq-breadcrumbs" aria-label="مسیر راهنما">
 			<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'breadcrumb_home', 'خانه' ) ); ?></a>
 			<span>/</span>
-			<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'breadcrumb_places', 'مکان‌های قم' ) ); ?></a>
+			<?php if ( $is_online ) : ?>
+				<a href="<?php echo esc_url( function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'online_businesses', 'online-businesses' ) : home_url( '/online-businesses/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'header', 'nav_online_businesses', 'کسب‌وکارهای آنلاین قم' ) ); ?></a>
+			<?php else : ?>
+				<a href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/places/' ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'breadcrumb_places', 'مکان‌های قم' ) ); ?></a>
+			<?php endif; ?>
 			<?php if ( is_array( $cats ) && ! empty( $cats ) ) : ?>
 				<span>/</span>
 				<a href="<?php echo esc_url( get_term_link( $cats[0] ) ); ?>"><?php echo esc_html( $cats[0]->name ); ?></a>
@@ -73,13 +113,17 @@ while ( have_posts() ) :
 			<img class="kq-place-cover" src="<?php echo esc_url( kojaqom_get_card_image( $pid ) ); ?>" alt="<?php the_title_attribute(); ?>" />
 			<div class="kq-place-hero-info">
 				<div class="kq-badges">
+					<?php if ( ! empty( $place_ticks['blue'] ) ) : ?><span class="kq-badge kq-badge-blue">✓ کسب‌وکار تاییدشده</span><?php endif; ?>
+					<?php if ( ! empty( $place_ticks['gold'] ) ) : ?><span class="kq-badge kq-badge-gold">★ نشان طلایی ویژه</span><?php endif; ?>
 					<?php if ( $is_promo ) : ?><span class="kq-badge kq-badge-amber"><?php echo esc_html( kojaqom_ui( 'place_detail', 'vip_badge', 'جایگاه ویژه VIP' ) ); ?></span><?php endif; ?>
+					<?php if ( $is_online ) : ?><span class="kq-badge kq-badge-indigo"><?php echo esc_html( kojaqom_ui( 'explore', 'type_online', 'کسب‌وکار آنلاین قم' ) ); ?></span><?php endif; ?>
+					<?php if ( '' !== $delivery_scope && function_exists( 'kojaqom_label' ) ) : ?><span class="kq-badge"><?php echo esc_html( kojaqom_label( 'delivery_scope', $delivery_scope ) ); ?></span><?php endif; ?>
 					<span class="kq-badge <?php echo $open_now ? 'kq-badge-teal' : ''; ?>"><?php echo esc_html( $open_now ? kojaqom_ui( 'place_detail', 'open_badge', 'اکنون باز است' ) : kojaqom_ui( 'place_detail', 'closed_badge', 'بسته است' ) ); ?></span>
 					<?php if ( $rating >= 1.0 ) : ?><span class="kq-badge">★ <?php echo esc_html( number_format( $rating, 1 ) ); ?></span><?php endif; ?>
 					<?php if ( $price ) : ?><span class="kq-badge"><?php echo esc_html( kojaqom_price_label( $price ) ); ?></span><?php endif; ?>
 				</div>
 
-				<h1><?php the_title(); ?></h1>
+				<h1 class="kq-title-with-ticks"><?php the_title(); ?><?php echo $ticks_lg; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></h1>
 				<p class="kq-muted"><?php echo esc_html( get_the_excerpt() ); ?></p>
 
 				<div class="kq-meta-tags">
@@ -95,15 +139,36 @@ while ( have_posts() ) :
 					<?php if ( $phone ) : ?>
 						<a class="kq-btn kq-btn-primary" href="<?php echo esc_url( 'tel:' . preg_replace( '/[^0-9+]/', '', $phone ) ); ?>" data-kq-track="phone" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'call_prefix', 'تماس:' ) . ' ' . $phone ); ?></a>
 					<?php endif; ?>
-					<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://neshan.org/maps/routing/car/destination/' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'neshan_btn', 'مسیریابی نشان' ) ); ?></a>
-					<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://balad.ir/directions/driving?destination=' . $lng . ',' . $lat ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'balad_btn', 'مسیریابی بلد' ) ); ?></a>
-					<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://www.google.com/maps/dir/?api=1&destination=' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'directions_btn', 'مسیریابی نقشه' ) ); ?></a>
+					<?php if ( $is_online ) : ?>
+						<?php if ( $website ) : ?>
+							<a class="kq-btn kq-btn-primary" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( $website ); ?>" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">ورود به فروشگاه اینترنتی ↗</a>
+						<?php endif; ?>
+						<?php if ( $instagram ) : ?>
+							<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://instagram.com/' . ltrim( $instagram, '@' ) ); ?>" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">اینستاگرام</a>
+						<?php endif; ?>
+						<?php if ( $eitaa ) : ?>
+							<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://eitaa.com/' . ltrim( $eitaa, '@' ) ); ?>" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">کانال ایتا</a>
+						<?php endif; ?>
+						<?php if ( $telegram ) : ?>
+							<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://t.me/' . ltrim( $telegram, '@' ) ); ?>" data-kq-track="social" data-place-id="<?php echo esc_attr( (string) $pid ); ?>">تلگرام</a>
+						<?php endif; ?>
+					<?php else : ?>
+						<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://neshan.org/maps/routing/car/destination/' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'neshan_btn', 'مسیریابی نشان' ) ); ?></a>
+						<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://balad.ir/directions/driving?destination=' . $lng . ',' . $lat ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'balad_btn', 'مسیریابی بلد' ) ); ?></a>
+						<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://www.google.com/maps/dir/?api=1&destination=' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'directions_btn', 'مسیریابی نقشه' ) ); ?></a>
+					<?php endif; ?>
 					<?php $bm_lbl = kojaqom_ui( 'place_detail', 'bookmark_btn', 'نشان کردن' ); ?>
 					<button type="button" class="kq-btn kq-btn-outline" data-kq-bookmark-btn="<?php echo esc_attr( (string) $pid ); ?>" data-label-add="<?php echo esc_attr( $bm_lbl ); ?>"><?php echo esc_html( $bm_lbl ); ?></button>
 					<button type="button" class="kq-btn kq-btn-outline" data-kq-share-btn data-share-title="<?php the_title_attribute(); ?>" data-share-url="<?php echo esc_url( get_permalink( $pid ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'share_btn', 'اشتراک‌گذاری' ) ); ?></button>
 				</div>
 				<div class="kq-action-row kq-action-row-secondary">
 					<button type="button" class="kq-btn kq-btn-outline" data-kq-open-report><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_btn', 'گزارش خطا / اصلاح' ) ); ?></button>
+					<?php if ( ! $is_blocked_pl ) :
+						$violation_ticket_base = function_exists( 'kojaqom_get_page_url' ) ? kojaqom_get_page_url( 'user_tickets', 'user-tickets' ) : home_url( '/user-tickets/' );
+						$violation_ticket_url  = add_query_arg( 'report_place', $pid, $violation_ticket_base );
+						?>
+						<a class="kq-btn kq-btn-danger-outline" data-kq-report-violation-btn href="<?php echo esc_url( $violation_ticket_url ); ?>">⚠ <?php echo esc_html( kojaqom_ui( 'place_detail', 'violation_report_btn', 'گزارش تخلف کسب‌وکار' ) ); ?></a>
+					<?php endif; ?>
 					<?php if ( $owner_id > 0 && $owner_verified && function_exists( 'kojaqom_get_page_url' ) ) : ?>
 						<a class="kq-btn kq-btn-outline" href="<?php echo esc_url( add_query_arg( 'owner_id', $owner_id, kojaqom_get_page_url( 'brands', 'brands' ) ) ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'brand_profile_btn', 'صفحه رسمی برند' ) ); ?></a>
 					<?php elseif ( 0 === $owner_id ) : ?>
@@ -115,6 +180,44 @@ while ( have_posts() ) :
 
 		<div class="kq-place-layout">
 			<div class="kq-place-main">
+				<?php if ( ! empty( $place_offers ) ) : ?>
+					<section class="kq-card kq-place-offers-box">
+						<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+							<h2 style="margin:0;">🏷 تخفیف‌ها و کدهای تخفیف فعال این کسب‌وکار</h2>
+							<?php if ( function_exists( 'kojaqom_get_page_url' ) ) : ?>
+								<a class="kq-link" style="font-size:0.85rem;" href="<?php echo esc_url( kojaqom_get_page_url( 'offers', 'special-offers' ) ); ?>">همه تخفیف‌های قم ←</a>
+							<?php endif; ?>
+						</div>
+						<div class="kq-place-offers-list">
+							<?php foreach ( $place_offers as $poff ) :
+								$poff_exp = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $poff->expires_at ) : substr( (string) $poff->expires_at, 0, 10 );
+								?>
+								<div class="kq-offer-inline-item">
+									<div>
+										<div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;margin-bottom:0.35rem;">
+											<span class="kq-badge kq-badge-rose"><?php echo esc_html( (string) $poff->discount_label ); ?></span>
+											<?php if ( function_exists( 'kojaqom_label' ) ) : ?>
+												<span class="kq-badge"><?php echo esc_html( kojaqom_label( 'offer_scope', (string) $poff->offer_scope ) ); ?></span>
+											<?php endif; ?>
+											<span class="kq-muted" style="font-size:0.8rem;">اعتبار تا <?php echo esc_html( $poff_exp ); ?></span>
+										</div>
+										<strong style="display:block;font-size:1rem;"><?php echo esc_html( (string) $poff->title ); ?></strong>
+										<?php if ( '' !== trim( (string) $poff->description ) ) : ?>
+											<p class="kq-muted" style="margin:0.25rem 0 0;font-size:0.86rem;"><?php echo esc_html( (string) $poff->description ); ?></p>
+										<?php endif; ?>
+									</div>
+									<?php if ( '' !== trim( (string) $poff->coupon_code ) ) : ?>
+										<div class="kq-coupon-box" style="margin-top:0;">
+											<code class="kq-coupon-code" dir="ltr"><?php echo esc_html( (string) $poff->coupon_code ); ?></code>
+											<button type="button" class="kq-btn kq-btn-primary" style="padding:0.4rem 0.8rem;font-size:0.82rem;" data-kq-copy-coupon="<?php echo esc_attr( (string) $poff->coupon_code ); ?>" data-offer-id="<?php echo esc_attr( (string) $poff->id ); ?>">کپی کد</button>
+										</div>
+									<?php endif; ?>
+								</div>
+							<?php endforeach; ?>
+						</div>
+					</section>
+				<?php endif; ?>
+
 				<section class="kq-card">
 					<h2><?php echo esc_html( kojaqom_ui( 'place_detail', 'about_heading', 'معرفی و توضیحات' ) ); ?></h2>
 					<div class="kq-prose"><?php the_content(); ?></div>
@@ -163,6 +266,41 @@ while ( have_posts() ) :
 					</section>
 				<?php endif; ?>
 
+				<?php if ( ! empty( $related_blogs ) ) : ?>
+					<section class="kq-card kq-related-articles-box">
+						<h2>مطالب و مقالات مرتبط در وبلاگ و مجله</h2>
+						<div class="kq-related-articles-grid">
+							<?php foreach ( $related_blogs as $rbp ) :
+								$rb_img  = function_exists( 'kojaqom_get_card_image' ) ? kojaqom_get_card_image( (int) $rbp->ID ) : '';
+								$rb_date = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( (string) $rbp->post_date ) : get_the_date( '', $rbp );
+								$rb_type = 'kojaqom_article' === $rbp->post_type ? 'مجله شهری' : 'وبلاگ';
+								$rb_exc  = wp_trim_words( wp_strip_all_tags( (string) ( $rbp->post_excerpt ?: $rbp->post_content ) ), 18, '...' );
+								?>
+								<article class="kq-related-article-card">
+									<?php if ( $rb_img ) : ?>
+										<a href="<?php echo esc_url( get_permalink( $rbp ) ); ?>" class="kq-related-article-thumb">
+											<img src="<?php echo esc_url( $rb_img ); ?>" alt="<?php echo esc_attr( get_the_title( $rbp ) ); ?>" loading="lazy" />
+										</a>
+									<?php endif; ?>
+									<div class="kq-related-article-body">
+										<div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;margin-bottom:0.3rem;">
+											<span class="kq-badge kq-badge-teal"><?php echo esc_html( $rb_type ); ?></span>
+											<small class="kq-muted"><?php echo esc_html( $rb_date ); ?></small>
+										</div>
+										<h3 style="margin:0 0 0.35rem;font-size:1rem;">
+											<a href="<?php echo esc_url( get_permalink( $rbp ) ); ?>"><?php echo esc_html( get_the_title( $rbp ) ); ?></a>
+										</h3>
+										<?php if ( '' !== $rb_exc ) : ?>
+											<p class="kq-muted" style="margin:0 0 0.5rem;font-size:0.84rem;"><?php echo esc_html( $rb_exc ); ?></p>
+										<?php endif; ?>
+										<a class="kq-link" style="font-size:0.84rem;" href="<?php echo esc_url( get_permalink( $rbp ) ); ?>">مطالعه مطلب ←</a>
+									</div>
+								</article>
+							<?php endforeach; ?>
+						</div>
+					</section>
+				<?php endif; ?>
+
 				<section class="kq-card">
 					<h2><?php echo esc_html( kojaqom_ui( 'place_detail', 'reviews_heading', 'نظرات کاربران و پاسخ رسمی مالک' ) ); ?></h2>
 					<?php
@@ -183,15 +321,45 @@ while ( have_posts() ) :
 			</div>
 
 			<aside class="kq-place-sidebar">
-				<div class="kq-card">
-					<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'map_heading', 'موقعیت روی نقشه قم' ) ); ?></h3>
-					<p class="kq-muted"><?php echo esc_html( $address ); ?></p>
-					<div id="kojaqom-single-map" class="kq-map-canvas" style="height:240px;" data-lat="<?php echo esc_attr( (string) $lat ); ?>" data-lng="<?php echo esc_attr( (string) $lng ); ?>" data-title="<?php the_title_attribute(); ?>"></div>
-				</div>
+				<?php if ( $is_online ) :
+					$clean_online_addr = trim( $address );
+					if ( 'فعالیت آنلاین در شهر قم' === $clean_online_addr ) {
+						$clean_online_addr = '';
+					}
+					$has_online_map = '' !== $clean_online_addr && '1' === (string) get_post_meta( $pid, '_kojaqom_has_physical_address', true ) && $lat && $lng;
+					?>
+					<div class="kq-card">
+						<h3>نحوه سفارش و ارسال آنلاین</h3>
+						<p><span class="kq-badge kq-badge-indigo">کسب‌وکار آنلاین قم</span></p>
+						<?php if ( '' !== $delivery_scope && function_exists( 'kojaqom_label' ) ) : ?>
+							<p><strong>محدوده ارائه خدمت:</strong> <?php echo esc_html( kojaqom_label( 'delivery_scope', $delivery_scope ) ); ?></p>
+						<?php endif; ?>
+						<?php if ( '' !== $clean_online_addr ) : ?>
+							<div style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px dashed var(--kq-border);">
+								<strong style="display:block;margin-bottom:0.35rem;">آدرس حضوری / محل تحویل:</strong>
+								<p class="kq-muted" style="margin:0 0 0.65rem;"><?php echo esc_html( $clean_online_addr ); ?></p>
+								<?php if ( $has_online_map ) : ?>
+									<div id="kojaqom-single-map" class="kq-map-canvas" style="height:210px;margin-bottom:0.65rem;" data-lat="<?php echo esc_attr( (string) $lat ); ?>" data-lng="<?php echo esc_attr( (string) $lng ); ?>" data-title="<?php the_title_attribute(); ?>"></div>
+									<div class="kq-action-row" style="margin-top:0;">
+										<a class="kq-btn kq-btn-outline" style="font-size:0.82rem;padding:0.4rem 0.7rem;" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://neshan.org/maps/routing/car/destination/' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'neshan_btn', 'مسیریابی نشان' ) ); ?></a>
+										<a class="kq-btn kq-btn-outline" style="font-size:0.82rem;padding:0.4rem 0.7rem;" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://balad.ir/directions/driving?destination=' . $lng . ',' . $lat ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'balad_btn', 'مسیریابی بلد' ) ); ?></a>
+										<a class="kq-btn kq-btn-outline" style="font-size:0.82rem;padding:0.4rem 0.7rem;" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( 'https://www.google.com/maps/dir/?api=1&destination=' . $lat . ',' . $lng ); ?>" data-kq-track="map" data-place-id="<?php echo esc_attr( (string) $pid ); ?>"><?php echo esc_html( kojaqom_ui( 'place_detail', 'directions_btn', 'مسیریابی نقشه' ) ); ?></a>
+									</div>
+								<?php endif; ?>
+							</div>
+						<?php endif; ?>
+					</div>
+				<?php else : ?>
+					<div class="kq-card">
+						<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'map_heading', 'موقعیت روی نقشه قم' ) ); ?></h3>
+						<p class="kq-muted"><?php echo esc_html( $address ); ?></p>
+						<div id="kojaqom-single-map" class="kq-map-canvas" style="height:240px;" data-lat="<?php echo esc_attr( (string) $lat ); ?>" data-lng="<?php echo esc_attr( (string) $lng ); ?>" data-title="<?php the_title_attribute(); ?>"></div>
+					</div>
+				<?php endif; ?>
 
 				<?php if ( is_array( $hours ) && ! empty( $hours ) ) : ?>
 					<div class="kq-card">
-						<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'hours_heading', 'ساعات کاری هفته' ) ); ?></h3>
+						<h3><?php echo esc_html( $is_online ? 'ساعات پاسخگویی و ثبت سفارش' : kojaqom_ui( 'place_detail', 'hours_heading', 'ساعات کاری هفته' ) ); ?></h3>
 						<ul class="kq-hours-list">
 							<?php foreach ( $day_labels as $dkey => $dlabel ) : ?>
 								<?php $d = $hours[ $dkey ] ?? null; ?>
@@ -219,12 +387,14 @@ while ( have_posts() ) :
 					</div>
 				<?php endif; ?>
 
-				<div class="kq-card">
-					<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_heading', 'مکان‌های نزدیک به این نقطه' ) ); ?></h3>
-					<ul class="kq-simple-list" id="kq-nearby-list" data-nearby-for="<?php echo esc_attr( (string) $pid ); ?>">
-						<li class="kq-muted"><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_loading', 'در حال محاسبه مکان‌های مجاور...' ) ); ?></li>
-					</ul>
-				</div>
+				<?php if ( ! $is_online ) : ?>
+					<div class="kq-card">
+						<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_heading', 'مکان‌های نزدیک به این نقطه' ) ); ?></h3>
+						<ul class="kq-simple-list" id="kq-nearby-list" data-nearby-for="<?php echo esc_attr( (string) $pid ); ?>">
+							<li class="kq-muted"><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_loading', 'در حال محاسبه مکان‌های مجاور...' ) ); ?></li>
+						</ul>
+					</div>
+				<?php endif; ?>
 			</aside>
 		</div>
 

@@ -10,15 +10,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 $pid            = get_the_ID();
+$place_type     = (string) ( get_post_meta( $pid, '_kojaqom_place_type', true ) ?: 'business' );
+$is_online      = ( 'online_business' === $place_type );
+$delivery_scope = (string) get_post_meta( $pid, '_kojaqom_delivery_scope', true );
 $rating         = (float) get_post_meta( $pid, '_kojaqom_rating', true );
 $is_promo       = (bool) get_post_meta( $pid, '_kojaqom_is_promoted', true );
 $open_now       = function_exists( 'kojaqom_is_place_open_now' ) ? kojaqom_is_place_open_now( $pid ) : true;
 $hoods          = get_the_terms( $pid, 'place_neighborhood' );
-$hood           = is_array( $hoods ) && ! empty( $hoods ) ? $hoods[0]->name : 'قم';
+$hood           = is_array( $hoods ) && ! empty( $hoods )
+	? $hoods[0]->name
+	: ( $is_online ? ( ( '' !== $delivery_scope && function_exists( 'kojaqom_label' ) ) ? kojaqom_label( 'delivery_scope', $delivery_scope ) : 'کسب‌وکار آنلاین قم' ) : 'قم' );
 $comments_count = (int) get_comments_number( $pid );
 $comments_label = function_exists( 'kojaqom_fa_digits' )
 	? kojaqom_fa_digits( number_format_i18n( $comments_count ) )
 	: number_format_i18n( $comments_count );
+$active_offers  = function_exists( 'kojaqom_get_active_offers_for_place' ) ? kojaqom_get_active_offers_for_place( $pid, 1 ) : array();
+$ticks_html     = function_exists( 'kojaqom_render_place_ticks_html' ) ? kojaqom_render_place_ticks_html( $pid, 'sm' ) : '';
 ?>
 <article class="kq-card kq-place-card">
 	<div class="kq-card-thumb">
@@ -27,6 +34,8 @@ $comments_label = function_exists( 'kojaqom_fa_digits' )
 		</a>
 		<div class="kq-card-overlay-badges">
 			<?php if ( $is_promo ) : ?><span class="kq-badge kq-badge-amber"><?php echo esc_html( kojaqom_ui( 'explore', 'card_vip_badge', 'VIP' ) ); ?></span><?php endif; ?>
+			<?php if ( $is_online ) : ?><span class="kq-badge kq-badge-indigo"><?php echo esc_html( kojaqom_ui( 'explore', 'card_online_badge', 'آنلاین' ) ); ?></span><?php endif; ?>
+			<?php if ( ! empty( $active_offers ) ) : ?><span class="kq-badge kq-badge-rose">🏷 <?php echo esc_html( (string) $active_offers[0]->discount_label ); ?></span><?php endif; ?>
 			<span class="kq-badge <?php echo $open_now ? 'kq-badge-teal' : ''; ?>"><?php echo esc_html( $open_now ? kojaqom_ui( 'explore', 'card_open_badge', 'باز' ) : kojaqom_ui( 'explore', 'card_closed_badge', 'بسته' ) ); ?></span>
 		</div>
 		<button type="button" class="kq-bm-btn" data-kq-bookmark-btn="<?php echo esc_attr( (string) $pid ); ?>" aria-label="<?php echo esc_attr( kojaqom_ui( 'place_detail', 'bookmark_btn', 'نشان کردن' ) ); ?>">♡</button>
@@ -48,7 +57,7 @@ $comments_label = function_exists( 'kojaqom_fa_digits' )
 				<?php endif; ?>
 			</div>
 		</div>
-		<h3><a href="<?php the_permalink(); ?>"><?php the_title(); ?></a></h3>
+		<h3 class="kq-title-with-ticks"><a href="<?php the_permalink(); ?>"><?php the_title(); ?></a><?php echo $ticks_html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></h3>
 		<p class="kq-muted"><?php echo esc_html( wp_trim_words( get_the_excerpt(), 16 ) ); ?></p>
 	</div>
 </article>

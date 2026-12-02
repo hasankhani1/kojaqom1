@@ -79,6 +79,15 @@ function kojaqom_run_daily_crm_maintenance(): void {
 		)
 	);
 
+	// 2b. Expire active timed offers/coupons past their expiry date.
+	$wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$t['offers']} SET status = 'expired', updated_at = %s WHERE status = 'active' AND expires_at < %s",
+			$now,
+			$now
+		)
+	);
+
 	// 3. Downgrade expired Business Owner plans back to `free`.
 	$expired_owners = $wpdb->get_results(
 		$wpdb->prepare(

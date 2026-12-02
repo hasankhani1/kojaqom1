@@ -333,6 +333,30 @@ function kojaqom_seed_demo_data(): array {
 			'image_file' => 'event_cultural_festival_1795948309558.jpg',
 			'amenities'  => array( 'حیاط تاریخی قاجاری', 'شربت‌خانه و دمنوش', 'غرفه خرمهره فیروزه‌ای' ),
 		),
+		array(
+			'slug'           => 'qom-sohan-online-shop',
+			'title'          => 'فروشگاه آنلاین سوهان و گز سنتی قم',
+			'excerpt'        => 'ارسال مستقیم سوهان تازه، حلوا سوهانی و سوغات اصیل قم به صورت آنلاین با پیک درون‌شهری و پست سراسری',
+			'content'        => 'کسب‌وکار آنلاین تولید و عرضه مستقیم سوهان ممتاز قم با بسته‌بندی هدیه و ارسال سریع به سراسر شهر قم و ایران.',
+			'type'           => 'online_business',
+			'delivery_scope' => 'qom_and_iran',
+			'website'        => 'https://sohan-online.example.ir',
+			'instagram'      => 'qom_sohan_online',
+			'eitaa'          => 'qom_sohan_online',
+			'cat'            => 'shopping-souvenirs',
+			'hood'           => '',
+			'owner'          => 'saedinia',
+			'address'        => 'ارسال آنلاین از شهر قم به سراسر قم و ایران',
+			'phone'          => '09120001405',
+			'lat'            => 34.6416,
+			'lng'            => 50.8789,
+			'rating'         => 4.9,
+			'price'          => 'moderate',
+			'featured'       => 1,
+			'promoted'       => 0,
+			'image_file'     => 'place_shopping_bazaar_1794248981140.jpg',
+			'amenities'      => array( 'ارسال سریع' ),
+		),
 	);
 
 	$place_map = array();
@@ -357,10 +381,24 @@ function kojaqom_seed_demo_data(): array {
 		}
 
 		wp_set_object_terms( $pid, array( $pl['cat'] ), 'place_category' );
-		wp_set_object_terms( $pid, array( $pl['hood'] ), 'place_neighborhood' );
+		if ( ! empty( $pl['hood'] ) ) {
+			wp_set_object_terms( $pid, array( $pl['hood'] ), 'place_neighborhood' );
+		}
 		wp_set_object_terms( $pid, $pl['amenities'], 'place_amenity' );
 
 		update_post_meta( $pid, '_kojaqom_place_type', $pl['type'] );
+		if ( ! empty( $pl['delivery_scope'] ) ) {
+			update_post_meta( $pid, '_kojaqom_delivery_scope', $pl['delivery_scope'] );
+		}
+		if ( ! empty( $pl['website'] ) ) {
+			update_post_meta( $pid, '_kojaqom_website', $pl['website'] );
+		}
+		if ( ! empty( $pl['instagram'] ) ) {
+			update_post_meta( $pid, '_kojaqom_instagram', $pl['instagram'] );
+		}
+		if ( ! empty( $pl['eitaa'] ) ) {
+			update_post_meta( $pid, '_kojaqom_eitaa', $pl['eitaa'] );
+		}
 		update_post_meta( $pid, '_kojaqom_owner_id', $pl['owner'] && isset( $owner_map[ $pl['owner'] ] ) ? $owner_map[ $pl['owner'] ] : 0 );
 		update_post_meta( $pid, '_kojaqom_address', $pl['address'] );
 		update_post_meta( $pid, '_kojaqom_phone', $pl['phone'] );
@@ -557,6 +595,152 @@ function kojaqom_seed_demo_data(): array {
 			array( '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%s' )
 		);
 		++$summary['crm_records'];
+	}
+
+	// Seed 4 Curated Qom Collections (idempotent by slug).
+	$collections = array(
+		array(
+			'slug'       => 'best-cafes-salariyeh-qom',
+			'title'      => 'بهترین کافه‌ها و رستوران‌های سالاریه و دورشهر قم',
+			'excerpt'    => 'گلچینی از محبوب‌ترین کافه‌رستوران‌ها و فضاهای دنج قم برای دورهمی، قرار کاری و شام خانوادگی.',
+			'content'    => 'در این کالکشن دست‌چین‌شده، باکیفیت‌ترین کافه‌ها و رستوران‌های محدوده سالاریه و خیابان دورشهر قم را با امتیاز واقعی کاربران و جزئیات کامل گردآوری کرده‌ایم.',
+			'scope'      => 'physical',
+			'badge'      => 'منتخب تحریریه',
+			'featured'   => '1',
+			'image_file' => 'place_cafe_restaurant_1794248981879.jpg',
+			'places'     => array( 'arg-salariyeh-cafe-restaurant', 'khadem-traditional-restaurant', 'asr-e-jadid-shopping-center' ),
+		),
+		array(
+			'slug'       => 'pilgrim-guide-around-haram-qom',
+			'title'      => 'راهنمای زائران و گردشگران اطراف حرم مطهر و بازار کهنه',
+			'excerpt'    => 'اقامتگاه‌ها، جاذبه‌های تاریخی پیاده از حرم، سرای گذر خان و بازار قدیمی قم در یک نگاه.',
+			'content'    => 'اگر مسافر یا زائر شهر قم هستید، این راهنمای موضوعی بهترین مکان‌های اقامتی، تاریخی و خرید سوغات در فاصله کوتاه تا حرم مطهر حضرت معصومه (س) را معرفی می‌کند.',
+			'scope'      => 'physical',
+			'badge'      => 'راهنمای زائران',
+			'featured'   => '1',
+			'image_file' => 'place_timcheh_bazaar_1794248980212.jpg',
+			'places'     => array( 'timcheh-bozorg-bazaar-qom', 'gozar-khan-qom', 'hotel-khorshid-haram-qom', 'sohan-haj-hossein-qom' ),
+		),
+		array(
+			'slug'       => 'qom-online-stores-guide',
+			'title'      => 'برترین فروشگاه‌ها و کسب‌وکارهای آنلاین معتبر قم',
+			'excerpt'    => 'فروشگاه‌های اینترنتی، پیج‌های تاییدشده و خدمات غیرحضوری قم با ارسال درون‌شهری و سراسری.',
+			'content'    => 'مجموعه‌ای از کسب‌وکارهای آنلاین فعال و تاییدشده شهر قم که بدون نیاز به مراجعه حضوری سفارش شما را با پیک درون‌شهری یا پست سراسری تحویل می‌دهند.',
+			'scope'      => 'online',
+			'badge'      => 'ویژه آنلاین قم',
+			'featured'   => '1',
+			'image_file' => 'place_shopping_mall_1794248982201.jpg',
+			'places'     => array( 'qom-sohan-online-shop' ),
+		),
+		array(
+			'slug'       => 'qom-souvenirs-and-handicrafts',
+			'title'      => 'بهترین مراکز خرید سوهان اصیل و صنایع دستی قم',
+			'excerpt'    => 'از فروشگاه‌های قدیمی بلوار امین و بازار کهنه تا سفارش آنلاین سوهان تازه قم.',
+			'content'    => 'برای خرید سوهان ممتاز با روغن حیوانی و صنایع دستی اصیل قم مانند خرمهره و فرش دستباف، این فهرست منتخب را از دست ندهید.',
+			'scope'      => 'mixed',
+			'badge'      => 'سوغات اصیل قم',
+			'featured'   => '1',
+			'image_file' => 'event_cultural_festival_1795948309558.jpg',
+			'places'     => array( 'sohan-haj-hossein-qom', 'qom-sohan-online-shop', 'timcheh-bozorg-bazaar-qom', 'gozar-khan-qom' ),
+		),
+	);
+
+	foreach ( $collections as $col ) {
+		if ( get_page_by_path( $col['slug'], OBJECT, 'kojaqom_collection' ) ) {
+			continue;
+		}
+		$cid = wp_insert_post(
+			array(
+				'post_type'    => 'kojaqom_collection',
+				'post_status'  => 'publish',
+				'post_name'    => $col['slug'],
+				'post_title'   => $col['title'],
+				'post_excerpt' => $col['excerpt'],
+				'post_content' => $col['content'],
+			)
+		);
+		if ( is_wp_error( $cid ) || ! $cid ) {
+			continue;
+		}
+		$linked_ids = array();
+		foreach ( $col['places'] as $pslug ) {
+			if ( ! empty( $place_map[ $pslug ] ) ) {
+				$linked_ids[] = (int) $place_map[ $pslug ];
+			}
+		}
+		update_post_meta( $cid, '_kojaqom_collection_scope', $col['scope'] );
+		update_post_meta( $cid, '_kojaqom_collection_badge', $col['badge'] );
+		update_post_meta( $cid, '_kojaqom_is_featured', $col['featured'] );
+		update_post_meta( $cid, '_kojaqom_collection_place_ids', implode( ',', $linked_ids ) );
+		if ( ! empty( $col['image_file'] ) ) {
+			$att_id = kojaqom_seed_sideload_local_image( $col['image_file'], (int) $cid, $col['title'] );
+			if ( $att_id > 0 ) {
+				set_post_thumbnail( (int) $cid, $att_id );
+			}
+		}
+		++$summary['crm_records'];
+	}
+
+	// Seed 3 sample Timed Discounts / Coupons (physical + online) if table is empty.
+	if ( 0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['offers']}" ) ) {
+		$now_sql     = current_time( 'mysql' );
+		$seed_offers = array(
+			array(
+				'owner_id'       => (int) ( $owner_map['arg'] ?? 0 ),
+				'place_id'       => (int) ( $place_map['arg-salariyeh-cafe-restaurant'] ?? 0 ),
+				'title'          => 'تخفیف ویژه منوی عصرانه و نوشیدنی‌های تخصصی ارگ',
+				'description'    => 'با ارائه این کد در مراجعه حضوری از ساعت ۱۶ تا ۲۰ از ۲۰ درصد تخفیف منوی کافه بهره‌مند شوید.',
+				'coupon_code'    => 'ARG20',
+				'discount_label' => '۲۰٪ تخفیف',
+				'offer_scope'    => 'in_person',
+				'days'           => 25,
+			),
+			array(
+				'owner_id'       => (int) ( $owner_map['sohan'] ?? 0 ),
+				'place_id'       => (int) ( $place_map['sohan-haj-hossein-qom'] ?? 0 ),
+				'title'          => 'پک هدیه سوهان لقمه‌ای ویژه زائران و کاربران کجاقم',
+				'description'    => 'قابل استفاده در خریدهای حضوری و تلفنی بالای ۵۰۰ هزار تومان در شعبه بلوار امین.',
+				'coupon_code'    => 'SOHAN15',
+				'discount_label' => '۱۵٪ تخفیف',
+				'offer_scope'    => 'both',
+				'days'           => 30,
+			),
+			array(
+				'owner_id'       => (int) ( $owner_map['saedinia'] ?? 0 ),
+				'place_id'       => (int) ( $place_map['qom-sohan-online-shop'] ?? 0 ),
+				'title'          => 'ارسال رایگان + ۱۰٪ تخفیف اولین سفارش آنلاین سوهان قم',
+				'description'    => 'کد تخفیف اختصاصی ویژه سفارش اینترنتی از فروشگاه آنلاین سوهان و گز سنتی قم با ارسال سریع درون‌شهری.',
+				'coupon_code'    => 'QOMONLINE10',
+				'discount_label' => '۱۰٪ تخفیف + ارسال رایگان',
+				'offer_scope'    => 'online',
+				'days'           => 20,
+			),
+		);
+		foreach ( $seed_offers as $so ) {
+			if ( $so['place_id'] <= 0 ) {
+				continue;
+			}
+			$wpdb->insert(
+				$t['offers'],
+				array(
+					'owner_id'       => $so['owner_id'],
+					'place_id'       => $so['place_id'],
+					'title'          => $so['title'],
+					'description'    => $so['description'],
+					'coupon_code'    => $so['coupon_code'],
+					'discount_label' => $so['discount_label'],
+					'offer_scope'    => $so['offer_scope'],
+					'starts_at'      => $now_sql,
+					'expires_at'     => wp_date( 'Y-m-d 23:59:59', time() + $so['days'] * DAY_IN_SECONDS ),
+					'status'         => 'active',
+					'usage_clicks'   => 0,
+					'created_at'     => $now_sql,
+					'updated_at'     => $now_sql,
+				),
+				array( '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' )
+			);
+			++$summary['crm_records'];
+		}
 	}
 
 	update_option( 'kojaqom_demo_seeded', 1 );

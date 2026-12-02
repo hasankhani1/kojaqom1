@@ -172,6 +172,32 @@ add_action(
 			)
 		);
 
+		// Authenticated Regular User: Submit Violation Report / Support Ticket.
+		register_rest_route(
+			$ns,
+			'/user/tickets',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_user_create_ticket',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in();
+				},
+			)
+		);
+
+		// Authenticated Regular User: Reply to their own submitted Ticket.
+		register_rest_route(
+			$ns,
+			'/user/tickets/(?P<id>\d+)/reply',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_user_reply_ticket',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in();
+				},
+			)
+		);
+
 		// Business Portal (Owner Authenticated): Official Review Reply (ownership verified).
 		register_rest_route(
 			$ns,
@@ -235,6 +261,41 @@ add_action(
 			)
 		);
 
+		// Business Portal (Owner Authenticated): Create & Delete Timed Discounts / Coupons.
+		register_rest_route(
+			$ns,
+			'/portal/offers',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_portal_create_offer',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/portal/offers/(?P<id>\d+)/delete',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_portal_delete_offer',
+				'permission_callback' => static function (): bool {
+					return is_user_logged_in() && ( current_user_can( 'kojaqom_access_portal' ) || current_user_can( 'kojaqom_access_crm' ) );
+				},
+			)
+		);
+
+		// Public: Track coupon code copy/usage click (rate-limited + IP dedup).
+		register_rest_route(
+			$ns,
+			'/offers/(?P<id>\d+)/copy',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_track_offer_copy',
+				'permission_callback' => '__return_true',
+			)
+		);
+
 		// Public: SMS OTP Login (Request & Verify) powered by Melipayamak / Kavenegar.
 		register_rest_route(
 			$ns,
@@ -252,6 +313,41 @@ add_action(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'kojaqom_rest_auth_otp_verify',
 				'permission_callback' => '__return_true',
+			)
+		);
+
+		// CRM Admin: Offline Qom Map Pack Estimator, Batch Downloader & Atomic Activator.
+		register_rest_route(
+			$ns,
+			'/admin/maps/estimate',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_admin_maps_estimate',
+				'permission_callback' => static function (): bool {
+					return current_user_can( 'kojaqom_manage_settings' );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/admin/maps/download-batch',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_admin_maps_download_batch',
+				'permission_callback' => static function (): bool {
+					return current_user_can( 'kojaqom_manage_settings' );
+				},
+			)
+		);
+		register_rest_route(
+			$ns,
+			'/admin/maps/activate-pack',
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => 'kojaqom_rest_admin_maps_activate_pack',
+				'permission_callback' => static function (): bool {
+					return current_user_can( 'kojaqom_manage_settings' );
+				},
 			)
 		);
 
@@ -348,6 +444,7 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 	$q            = mb_substr( sanitize_text_field( (string) $request->get_param( 'q' ) ), 0, 120 );
 	$cat          = sanitize_title( (string) $request->get_param( 'category' ) );
 	$neighborhood = sanitize_title( (string) $request->get_param( 'neighborhood' ) );
+	$place_type   = sanitize_key( (string) $request->get_param( 'place_type' ) );
 	$ids_param    = sanitize_text_field( (string) $request->get_param( 'ids' ) );
 	$open_now     = ! empty( $request->get_param( 'open_now' ) );
 	$featured     = ! empty( $request->get_param( 'featured' ) );
@@ -385,7 +482,7 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 				 (6371 * ACOS(LEAST(1.0, COS(RADIANS(%f)) * COS(RADIANS(g.lat)) * COS(RADIANS(g.lng) - RADIANS(%f)) + SIN(RADIANS(%f)) * SIN(RADIANS(g.lat))))) AS distance_km
 				 FROM {$t['place_geo']} g
 				 INNER JOIN {$wpdb->posts} p ON p.ID = g.place_id
-				 WHERE p.post_status = 'publish' AND p.post_type = 'kojaqom_place'
+				 WHERE p.post_status = 'publish' AND p.post_type = 'kojaqom_place' AND g.place_type <> 'online_business'
 				 HAVING distance_km <= %f
 				 ORDER BY distance_km ASC
 				 LIMIT 500",
@@ -407,10 +504,10 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 		$args['post__in'] = $geo_ids;
 		$args['orderby']  = 'post__in';
 	} elseif ( is_numeric( $min_lat ) && is_numeric( $max_lat ) && is_numeric( $min_lng ) && is_numeric( $max_lng ) ) {
-		// SQL viewport bounding-box filter against indexed `place_geo(lat, lng)`.
+		// SQL viewport bounding-box filter against indexed `place_geo(lat, lng)` (excludes online-only businesses).
 		$bbox_ids = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT place_id FROM {$t['place_geo']} WHERE lat BETWEEN %f AND %f AND lng BETWEEN %f AND %f ORDER BY is_promoted DESC, rating DESC LIMIT 500",
+				"SELECT place_id FROM {$t['place_geo']} WHERE place_type <> 'online_business' AND lat BETWEEN %f AND %f AND lng BETWEEN %f AND %f ORDER BY is_promoted DESC, rating DESC LIMIT 500",
 				(float) $min_lat,
 				(float) $max_lat,
 				(float) $min_lng,
@@ -446,13 +543,35 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 		$args['tax_query'] = $tax_query;
 	}
 
+	$meta_query = array();
 	if ( $featured ) {
-		$args['meta_query'] = array(
-			array(
-				'key'   => '_kojaqom_is_featured',
-				'value' => '1',
-			),
+		$meta_query[] = array(
+			'key'   => '_kojaqom_is_featured',
+			'value' => '1',
 		);
+	}
+	if ( in_array( $place_type, array( 'landmark', 'business', 'online_business', 'service' ), true ) ) {
+		$meta_query[] = array(
+			'key'   => '_kojaqom_place_type',
+			'value' => $place_type,
+		);
+	}
+	if ( ! empty( $meta_query ) ) {
+		$args['meta_query'] = $meta_query;
+	}
+
+	if ( function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
+		$blocked_ids = kojaqom_get_blocked_place_ids();
+		if ( ! empty( $blocked_ids ) ) {
+			if ( ! empty( $args['post__in'] ) && is_array( $args['post__in'] ) ) {
+				$args['post__in'] = array_values( array_diff( array_map( 'intval', $args['post__in'] ), $blocked_ids ) );
+				if ( empty( $args['post__in'] ) ) {
+					return new WP_REST_Response( array( 'count' => 0, 'page' => $page, 'total' => 0, 'items' => array() ), 200 );
+				}
+			} else {
+				$args['post__not_in'] = $blocked_ids;
+			}
+		}
 	}
 
 	$total_found = 0;
@@ -514,24 +633,39 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 		$raw_rating     = (float) get_post_meta( $p->ID, '_kojaqom_rating', true );
 		$rating_val     = ( $raw_rating >= 1.0 && $raw_rating <= 5.0 ) ? round( $raw_rating, 1 ) : 0.0;
 
+		$item_type    = (string) ( get_post_meta( $p->ID, '_kojaqom_place_type', true ) ?: 'business' );
+		$item_scope   = (string) get_post_meta( $p->ID, '_kojaqom_delivery_scope', true );
+		$item_ticks   = function_exists( 'kojaqom_get_place_ticks' )
+			? kojaqom_get_place_ticks( (int) $p->ID )
+			: array( 'blue' => false, 'gold' => false );
+		$active_offs  = function_exists( 'kojaqom_get_active_offers_for_place' )
+			? kojaqom_get_active_offers_for_place( (int) $p->ID, 3 )
+			: array();
+
 		$items[] = array(
-			'id'             => $p->ID,
-			'title'          => get_the_title( $p ),
-			'url'            => get_permalink( $p ),
-			'excerpt'        => wp_strip_all_tags( get_the_excerpt( $p ) ),
-			'image'          => $img,
-			'lat'            => $p_lat,
-			'lng'            => $p_lng,
-			'rating'         => $rating_val,
-			'comments_count' => $comments_count,
-			'open_now'       => $is_open,
-			'is_featured'    => (bool) get_post_meta( $p->ID, '_kojaqom_is_featured', true ),
-			'is_promoted'    => (bool) get_post_meta( $p->ID, '_kojaqom_is_promoted', true ),
-			'address'        => (string) get_post_meta( $p->ID, '_kojaqom_address', true ),
-			'phone'          => (string) get_post_meta( $p->ID, '_kojaqom_phone', true ),
-			'category'       => is_array( $cats ) && ! empty( $cats ) ? $cats[0] : '',
-			'neighborhood'   => is_array( $hoods ) && ! empty( $hoods ) ? $hoods[0] : '',
-			'distance_km'    => $distance_km,
+			'id'                  => $p->ID,
+			'title'               => get_the_title( $p ),
+			'url'                 => get_permalink( $p ),
+			'excerpt'             => wp_strip_all_tags( get_the_excerpt( $p ) ),
+			'image'               => $img,
+			'place_type'          => $item_type,
+			'is_online'           => 'online_business' === $item_type,
+			'delivery_scope'      => $item_scope,
+			'lat'                 => $p_lat,
+			'lng'                 => $p_lng,
+			'rating'              => $rating_val,
+			'comments_count'      => $comments_count,
+			'open_now'            => $is_open,
+			'is_featured'         => (bool) get_post_meta( $p->ID, '_kojaqom_is_featured', true ),
+			'is_promoted'         => (bool) get_post_meta( $p->ID, '_kojaqom_is_promoted', true ),
+			'blue_tick'           => ! empty( $item_ticks['blue'] ),
+			'gold_tick'           => ! empty( $item_ticks['gold'] ),
+			'active_offers_count' => count( $active_offs ),
+			'address'             => (string) get_post_meta( $p->ID, '_kojaqom_address', true ),
+			'phone'               => (string) get_post_meta( $p->ID, '_kojaqom_phone', true ),
+			'category'            => is_array( $cats ) && ! empty( $cats ) ? $cats[0] : '',
+			'neighborhood'        => is_array( $hoods ) && ! empty( $hoods ) ? $hoods[0] : ( 'online_business' === $item_type ? 'کسب‌وکار آنلاین قم' : '' ),
+			'distance_km'         => $distance_km,
 		);
 	}
 
@@ -563,6 +697,9 @@ function kojaqom_haversine_km( float $lat1, float $lng1, float $lat2, float $lng
 function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Response {
 	global $wpdb;
 	$place_id = absint( $request['id'] );
+	if ( 'online_business' === (string) get_post_meta( $place_id, '_kojaqom_place_type', true ) ) {
+		return new WP_REST_Response( array( 'items' => array() ), 200 );
+	}
 	$lat      = (float) get_post_meta( $place_id, '_kojaqom_lat', true );
 	$lng      = (float) get_post_meta( $place_id, '_kojaqom_lng', true );
 
@@ -577,7 +714,7 @@ function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Res
 			 (6371 * ACOS(LEAST(1.0, COS(RADIANS(%f)) * COS(RADIANS(g.lat)) * COS(RADIANS(g.lng) - RADIANS(%f)) + SIN(RADIANS(%f)) * SIN(RADIANS(g.lat))))) AS distance_km
 			 FROM {$t['place_geo']} g
 			 INNER JOIN {$wpdb->posts} p ON p.ID = g.place_id
-			 WHERE p.post_status = 'publish' AND p.post_type = 'kojaqom_place' AND g.place_id != %d
+			 WHERE p.post_status = 'publish' AND p.post_type = 'kojaqom_place' AND g.place_type <> 'online_business' AND g.place_id != %d
 			 ORDER BY distance_km ASC
 			 LIMIT 4",
 			$lat,
@@ -626,43 +763,31 @@ function kojaqom_rest_track_place_event( WP_REST_Request $request ): WP_REST_Res
 		return new WP_REST_Response( array( 'error' => 'invalid_metric' ), 400 );
 	}
 
-	// Deduplicate repeated views/clicks per IP + place + metric to protect campaign ROI metrics.
-	$ip       = kojaqom_get_client_ip();
-	$dedup_k  = 'kq_trk_' . md5( $ip . '|' . $place_id . '|' . $metric );
-	$cooldown = ( 'view' === $metric ) ? 600 : 120;
+	if ( in_array( $metric, array( 'view', 'phone', 'map', 'social' ), true ) && function_exists( 'kojaqom_record_place_metric' ) ) {
+		$recorded = kojaqom_record_place_metric( $place_id, $metric, true );
+		return new WP_REST_Response(
+			array(
+				'ok'    => true,
+				'dedup' => ! $recorded,
+			),
+			200
+		);
+	}
+
+	// Bookmark counter with IP deduplication.
+	$ip      = kojaqom_get_client_ip();
+	$dedup_k = 'kq_trk_' . md5( $ip . '|' . $place_id . '|bookmark' );
 	if ( get_transient( $dedup_k ) ) {
 		return new WP_REST_Response( array( 'ok' => true, 'dedup' => true ), 200 );
 	}
-	set_transient( $dedup_k, 1, $cooldown );
+	set_transient( $dedup_k, 1, 120 );
 
-	$t   = kojaqom_get_tables();
-	$col = $column_map[ $metric ];
-
+	$t      = kojaqom_get_tables();
 	$exists = $wpdb->get_var( $wpdb->prepare( "SELECT place_id FROM {$t['place_geo']} WHERE place_id = %d", $place_id ) );
 	if ( ! $exists ) {
 		kojaqom_sync_place_geo_row( $place_id );
 	}
-
-	// Column name comes strictly from static allowlist `$column_map`.
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-	$wpdb->query( $wpdb->prepare( "UPDATE {$t['place_geo']} SET `{$col}` = `{$col}` + 1 WHERE place_id = %d", $place_id ) );
-
-	// Sync active VIP campaign impressions/clicks for real ROI tracking.
-	if ( 'view' === $metric ) {
-		$wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$t['campaigns']} SET impressions = impressions + 1 WHERE place_id = %d AND status = 'active'",
-				$place_id
-			)
-		);
-	} elseif ( in_array( $metric, array( 'phone', 'map', 'social' ), true ) ) {
-		$wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$t['campaigns']} SET clicks = clicks + 1 WHERE place_id = %d AND status = 'active'",
-				$place_id
-			)
-		);
-	}
+	$wpdb->query( $wpdb->prepare( "UPDATE {$t['place_geo']} SET `bookmarks_count` = `bookmarks_count` + 1 WHERE place_id = %d", $place_id ) );
 
 	return new WP_REST_Response( array( 'ok' => true ), 200 );
 }
@@ -685,26 +810,48 @@ function kojaqom_rest_create_submission( WP_REST_Request $request ): WP_REST_Res
 		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
 	}
 
-	$business_name = mb_substr( sanitize_text_field( (string) $request->get_param( 'business_name' ) ), 0, 180 );
-	$owner_name    = mb_substr( sanitize_text_field( (string) $request->get_param( 'owner_name' ) ), 0, 180 );
-	$phone         = mb_substr( sanitize_text_field( (string) $request->get_param( 'phone' ) ), 0, 36 );
-	$address       = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'address' ) ), 0, 500 );
-	$description   = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'description' ) ), 0, 2500 );
-	$category      = sanitize_title( (string) $request->get_param( 'category' ) );
-	$neighborhood  = sanitize_title( (string) $request->get_param( 'neighborhood' ) );
-	$place_type    = sanitize_key( (string) $request->get_param( 'place_type' ) );
-	$requested_pl  = sanitize_key( (string) $request->get_param( 'requested_plan' ) );
-	$raw_lat       = is_numeric( $request->get_param( 'lat' ) ) ? (float) $request->get_param( 'lat' ) : 34.6416;
-	$raw_lng       = is_numeric( $request->get_param( 'lng' ) ) ? (float) $request->get_param( 'lng' ) : 50.8789;
-	$lat           = ( $raw_lat >= -90.0 && $raw_lat <= 90.0 && 0.0 !== $raw_lat ) ? $raw_lat : 34.6416;
-	$lng           = ( $raw_lng >= -180.0 && $raw_lng <= 180.0 && 0.0 !== $raw_lng ) ? $raw_lng : 50.8789;
+	$business_name  = mb_substr( sanitize_text_field( (string) $request->get_param( 'business_name' ) ), 0, 180 );
+	$owner_name     = mb_substr( sanitize_text_field( (string) $request->get_param( 'owner_name' ) ), 0, 180 );
+	$phone          = mb_substr( sanitize_text_field( (string) $request->get_param( 'phone' ) ), 0, 36 );
+	$address        = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'address' ) ), 0, 500 );
+	$website        = mb_substr( esc_url_raw( (string) $request->get_param( 'website' ), array( 'http', 'https' ) ), 0, 240 );
+	$instagram      = mb_substr( sanitize_text_field( (string) $request->get_param( 'instagram' ) ), 0, 110 );
+	$eitaa          = mb_substr( sanitize_text_field( (string) $request->get_param( 'eitaa' ) ), 0, 110 );
+	$telegram       = mb_substr( sanitize_text_field( (string) $request->get_param( 'telegram' ) ), 0, 110 );
+	$delivery_scope = sanitize_key( (string) $request->get_param( 'delivery_scope' ) );
+	$description    = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'description' ) ), 0, 2500 );
+	$category       = sanitize_title( (string) $request->get_param( 'category' ) );
+	$neighborhood   = sanitize_title( (string) $request->get_param( 'neighborhood' ) );
+	$place_type     = sanitize_key( (string) $request->get_param( 'place_type' ) );
+	$requested_pl   = sanitize_key( (string) $request->get_param( 'requested_plan' ) );
+	$raw_lat        = is_numeric( $request->get_param( 'lat' ) ) ? (float) $request->get_param( 'lat' ) : 34.6416;
+	$raw_lng        = is_numeric( $request->get_param( 'lng' ) ) ? (float) $request->get_param( 'lng' ) : 50.8789;
+	$lat            = ( $raw_lat >= -90.0 && $raw_lat <= 90.0 && 0.0 !== $raw_lat ) ? $raw_lat : 34.6416;
+	$lng            = ( $raw_lng >= -180.0 && $raw_lng <= 180.0 && 0.0 !== $raw_lng ) ? $raw_lng : 50.8789;
 
 	if ( '' === $business_name || '' === $phone || '' === $owner_name ) {
-		return new WP_REST_Response( array( 'error' => 'لطفاً نام مکان، نام مالک و شماره تماس را تکمیل کنید.' ), 400 );
+		return new WP_REST_Response( array( 'error' => 'لطفاً نام کسب‌وکار، نام مالک و شماره تماس را تکمیل کنید.' ), 400 );
 	}
 
-	if ( ! in_array( $place_type, array( 'landmark', 'business', 'service' ), true ) ) {
+	if ( ! in_array( $place_type, array( 'landmark', 'business', 'online_business', 'service' ), true ) ) {
 		$place_type = 'business';
+	}
+
+	if ( ! in_array( $delivery_scope, array( 'qom_only', 'qom_and_iran', 'digital_service' ), true ) ) {
+		$delivery_scope = 'online_business' === $place_type ? 'qom_only' : '';
+	}
+
+	if ( 'online_business' === $place_type ) {
+		if ( '' === $website && '' === $instagram && '' === $eitaa && '' === $telegram ) {
+			return new WP_REST_Response( array( 'error' => 'برای ثبت کسب‌وکار آنلاین قم، وارد کردن حداقل یکی از کانال‌های آنلاین (وب‌سایت، اینستاگرام، ایتا یا تلگرام) الزامی است.' ), 400 );
+		}
+		$has_physical_address = ! empty( $request->get_param( 'has_physical_address' ) ) && '' !== $address;
+		if ( ! $has_physical_address ) {
+			$lat = null;
+			$lng = null;
+		}
+	} elseif ( '' === $address ) {
+		return new WP_REST_Response( array( 'error' => 'لطفاً نشانی دقیق مکان را در شهر قم وارد کنید.' ), 400 );
 	}
 
 	if ( in_array( $requested_pl, array( 'featured', 'vip' ), true ) ) {
@@ -717,28 +864,36 @@ function kojaqom_rest_create_submission( WP_REST_Request $request ): WP_REST_Res
 	global $wpdb;
 	$t = kojaqom_get_tables();
 
-	$inserted = $wpdb->insert(
-		$t['leads'],
-		array(
-			'business_name'     => $business_name,
-			'place_type'        => $place_type,
-			'category_slug'     => $category,
-			'neighborhood_slug' => $neighborhood,
-			'phone'             => $phone,
-			'owner_name'        => $owner_name,
-			'address'           => $address,
-			'description'       => $description,
-			'lat'               => $lat,
-			'lng'               => $lng,
-			'status'            => 'pending',
-			'crm_stage'         => 'new_lead',
-			'source'            => in_array( $requested_pl, array( 'featured', 'vip' ), true ) ? 'ads_' . $requested_pl : 'website_form',
-			'priority_score'    => $priority_score,
-			'created_at'        => current_time( 'mysql' ),
-			'updated_at'        => current_time( 'mysql' ),
-		),
-		array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%f', '%f', '%s', '%s', '%s', '%d', '%s', '%s' )
+	$lead_data = array(
+		'business_name'     => $business_name,
+		'place_type'        => $place_type,
+		'category_slug'     => $category,
+		'neighborhood_slug' => $neighborhood,
+		'phone'             => $phone,
+		'owner_name'        => $owner_name,
+		'address'           => $address,
+		'website'           => $website,
+		'instagram'         => $instagram,
+		'eitaa'             => $eitaa,
+		'telegram'          => $telegram,
+		'delivery_scope'    => $delivery_scope,
+		'description'       => $description,
+		'status'            => 'pending',
+		'crm_stage'         => 'new_lead',
+		'source'            => in_array( $requested_pl, array( 'featured', 'vip' ), true ) ? 'ads_' . $requested_pl : ( 'online_business' === $place_type ? 'online_business_form' : 'website_form' ),
+		'priority_score'    => $priority_score,
+		'created_at'        => current_time( 'mysql' ),
+		'updated_at'        => current_time( 'mysql' ),
 	);
+	$lead_formats = array( '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' );
+	if ( null !== $lat && null !== $lng ) {
+		$lead_data['lat'] = $lat;
+		$lead_data['lng'] = $lng;
+		$lead_formats[]   = '%f';
+		$lead_formats[]   = '%f';
+	}
+
+	$inserted = $wpdb->insert( $t['leads'], $lead_data, $lead_formats );
 
 	if ( ! $inserted ) {
 		return new WP_REST_Response( array( 'error' => 'خطا در ثبت اطلاعات. لطفاً مجدداً تلاش کنید.' ), 500 );
@@ -1018,9 +1173,46 @@ function kojaqom_rest_portal_add_branch( WP_REST_Request $request ): WP_REST_Res
 		return new WP_REST_Response( array( 'error' => 'برای ثبت شعبه ابتدا باید یک پرونده صاحب کسب‌وکار به حساب شما متصل باشد.' ), 400 );
 	}
 
+	if ( ! $is_admin && function_exists( 'kojaqom_get_owner_business_mode' ) ) {
+		$mode = kojaqom_get_owner_business_mode( $owner_id );
+		if ( ! empty( $mode['is_online_only'] ) ) {
+			return new WP_REST_Response( array( 'error' => 'حساب کسب‌وکار آنلاین مجاز به ثبت شعبه فیزیکی نیست. در صورت راه‌اندازی شعبه حضوری، از طریق تیکت پشتیبانی اقدام کنید.' ), 403 );
+		}
+	}
+
 	$place_id = absint( $request->get_param( 'place_id' ) );
 	if ( ! $is_admin && $place_id > 0 && ! kojaqom_owner_owns_place( $owner_id, $place_id ) ) {
 		return new WP_REST_Response( array( 'error' => 'مکان انتخابی متعلق به حساب شما نیست.' ), 403 );
+	}
+	if ( ! $is_admin && $place_id > 0 && function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id ) ) {
+		return new WP_REST_Response( array( 'error' => 'امکان ثبت شعبه فیزیکی برای کسب‌وکار آنلاین وجود ندارد.' ), 403 );
+	}
+
+	if ( ! $is_admin && function_exists( 'kojaqom_get_owner_effective_entitlements' ) ) {
+		$owner_ent    = kojaqom_get_owner_effective_entitlements( $owner_id, false );
+		$max_branches = (int) ( $owner_ent['max_branches'] ?? 1 );
+		if ( $max_branches <= 0 ) {
+			return new WP_REST_Response( array( 'error' => 'پلن فعلی شما اجازه ثبت شعبه اضافه ندارد. برای ثبت شعب بیشتر پلن خود را ارتقا دهید.' ), 403 );
+		}
+		global $wpdb;
+		$tb_check       = kojaqom_get_tables();
+		$curr_branches  = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$tb_check['branches']} WHERE owner_id = %d AND status <> 'rejected'",
+				$owner_id
+			)
+		);
+		if ( $curr_branches >= $max_branches ) {
+			return new WP_REST_Response(
+				array(
+					'error' => sprintf(
+						'سقف ثبت شعبه در پلن فعلی شما (%s شعبه) تکمیل شده است. برای ثبت شعب بیشتر پلن خود را ارتقا دهید.',
+						function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) $max_branches ) : (string) $max_branches
+					),
+				),
+				403
+			);
+		}
 	}
 
 	$title   = mb_substr( sanitize_text_field( (string) $request->get_param( 'title' ) ), 0, 180 );
@@ -1087,6 +1279,12 @@ function kojaqom_rest_portal_update_branch( WP_REST_Request $request ): WP_REST_
 	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || (int) $branch->owner_id !== (int) $owner->id ) ) {
 		return new WP_REST_Response( array( 'error' => 'شما مجاز به ویرایش این شعبه نیستید.' ), 403 );
 	}
+	if ( ! $is_admin && $owner && function_exists( 'kojaqom_get_owner_business_mode' ) ) {
+		$mode = kojaqom_get_owner_business_mode( (int) $owner->id );
+		if ( ! empty( $mode['is_online_only'] ) ) {
+			return new WP_REST_Response( array( 'error' => 'ویرایش شعب فیزیکی برای حساب صرفاً آنلاین غیرفعال است.' ), 403 );
+		}
+	}
 
 	$title   = mb_substr( sanitize_text_field( (string) $request->get_param( 'title' ) ), 0, 180 );
 	$manager = mb_substr( sanitize_text_field( (string) $request->get_param( 'manager_name' ) ), 0, 160 );
@@ -1145,9 +1343,11 @@ function kojaqom_rest_portal_delete_branch( WP_REST_Request $request ): WP_REST_
 function kojaqom_rest_portal_create_ticket( WP_REST_Request $request ): WP_REST_Response {
 	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
 	$is_admin = current_user_can( 'kojaqom_manage_tickets' );
-	if ( ! $is_admin && ! kojaqom_is_owner_portal_active( $owner ) ) {
+	$can_tk   = function_exists( 'kojaqom_can_owner_use_tickets' ) ? kojaqom_can_owner_use_tickets( $owner ) : kojaqom_is_owner_portal_active( $owner );
+	if ( ! $is_admin && ! $can_tk ) {
 		return new WP_REST_Response( array( 'error' => 'دسترسی پنل کسب‌وکار شما فعال نیست. با پشتیبانی تماس بگیرید.' ), 403 );
 	}
+	$is_blocked_owner = ! $is_admin && function_exists( 'kojaqom_is_owner_blocked' ) && kojaqom_is_owner_blocked( $owner );
 
 	$owner_id = $owner ? (int) $owner->id : absint( $request->get_param( 'owner_id' ) );
 	if ( $owner_id <= 0 ) {
@@ -1168,11 +1368,40 @@ function kojaqom_rest_portal_create_ticket( WP_REST_Request $request ): WP_REST_
 		return new WP_REST_Response( array( 'error' => 'موضوع و متن تیکت الزامی است.' ), 400 );
 	}
 
-	if ( ! in_array( $category, array( 'content_edit', 'billing', 'technical', 'event_request' ), true ) ) {
+	if ( $is_blocked_owner ) {
+		if ( ! in_array( $category, array( 'unblock_appeal', 'technical', 'billing' ), true ) ) {
+			$category = 'unblock_appeal';
+		}
+	} elseif ( ! in_array( $category, array( 'content_edit', 'blog_link_request', 'unblock_appeal', 'billing', 'technical', 'event_request' ), true ) ) {
 		$category = 'content_edit';
+	}
+	if ( 'blog_link_request' === $category ) {
+		$raw_urls    = (string) $request->get_param( 'blog_urls' );
+		$lines       = preg_split( '/[\r\n]+/', $raw_urls );
+		$valid_links = array();
+		foreach ( (array) $lines as $line ) {
+			$u = esc_url_raw( trim( (string) $line ), array( 'http', 'https' ) );
+			if ( '' !== $u && ! in_array( $u, $valid_links, true ) ) {
+				$valid_links[] = $u;
+			}
+			if ( count( $valid_links ) >= 20 ) {
+				break;
+			}
+		}
+		if ( ! empty( $valid_links ) ) {
+			$body .= "\n\nپیوند صفحات وبلاگ / مجله درخواستی برای اتصال:\n" . implode( "\n", $valid_links );
+		} elseif ( 0 === preg_match( '#https?://#i', $body ) ) {
+			return new WP_REST_Response( array( 'error' => 'برای درخواست اتصال مطالب وبلاگ، لطفاً حداقل یک پیوند معتبر صفحه وبلاگ وارد کنید.' ), 400 );
+		}
 	}
 	if ( ! in_array( $priority, array( 'normal', 'urgent' ), true ) ) {
 		$priority = 'normal';
+	}
+	if ( ! $is_admin && 'urgent' === $priority && function_exists( 'kojaqom_get_owner_effective_entitlements' ) ) {
+		$tk_ent = kojaqom_get_owner_effective_entitlements( $owner_id );
+		if ( empty( $tk_ent['can_urgent_ticket'] ) ) {
+			$priority = 'normal';
+		}
 	}
 
 	global $wpdb;
@@ -1241,8 +1470,9 @@ function kojaqom_rest_portal_reply_ticket( WP_REST_Request $request ): WP_REST_R
 
 	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
 	$is_admin = current_user_can( 'kojaqom_manage_tickets' );
+	$can_tk   = function_exists( 'kojaqom_can_owner_use_tickets' ) ? kojaqom_can_owner_use_tickets( $owner ) : kojaqom_is_owner_portal_active( $owner );
 
-	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || (int) $ticket->owner_id !== (int) $owner->id ) ) {
+	if ( ! $is_admin && ( ! $can_tk || (int) $ticket->owner_id !== (int) $owner->id ) ) {
 		return new WP_REST_Response( array( 'error' => 'دسترسی به این تیکت مجاز نیست.' ), 403 );
 	}
 
@@ -1288,6 +1518,202 @@ function kojaqom_rest_portal_reply_ticket( WP_REST_Request $request ): WP_REST_R
 }
 
 /**
+ * POST /kojaqom/v1/user/tickets
+ * Logged-in regular users submit business violation reports or general user support tickets.
+ * Strictly sets `owner_id = 0` so accused business owners NEVER see citizen violation reports.
+ */
+function kojaqom_rest_user_create_ticket( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! is_user_logged_in() ) {
+		return new WP_REST_Response( array( 'error' => 'برای ثبت تیکت و گزارش تخلف، ابتدا وارد حساب کاربری خود شوید.' ), 401 );
+	}
+	if ( ! kojaqom_check_honeypot( $request ) ) {
+		return new WP_REST_Response( array( 'ok' => true, 'message' => 'تیکت شما با موفقیت ثبت شد.' ), 201 );
+	}
+	$uid = (int) get_current_user_id();
+	if ( ! kojaqom_check_rate_limit( 'user_ticket_' . $uid, 6, 900 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد تیکت‌های ارسالی شما در ۱۵ دقیقه گذشته به سقف مجاز رسیده است. لطفاً کمی بعد تلاش کنید.' ), 429 );
+	}
+	if ( function_exists( 'kojaqom_verify_turnstile_token' ) && ! kojaqom_verify_turnstile_token( (string) $request->get_param( 'cf-turnstile-response' ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'تایید امنیتی (ضدربات) نامعتبر است. لطفاً مجدداً تلاش کنید.' ), 400 );
+	}
+
+	$place_id       = absint( $request->get_param( 'place_id' ) );
+	$category       = sanitize_key( (string) $request->get_param( 'category' ) );
+	$violation_key  = sanitize_key( (string) $request->get_param( 'violation_reason' ) );
+	$subject        = mb_substr( sanitize_text_field( (string) $request->get_param( 'subject' ) ), 0, 180 );
+	$body           = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'body' ) ), 0, 3000 );
+	$contact_phone  = mb_substr( sanitize_text_field( (string) $request->get_param( 'contact_phone' ) ), 0, 32 );
+
+	if ( ! in_array( $category, array( 'violation_report', 'user_support' ), true ) ) {
+		$category = $place_id > 0 ? 'violation_report' : 'user_support';
+	}
+
+	$place_title = '';
+	if ( 'violation_report' === $category ) {
+		if ( $place_id <= 0 || 'kojaqom_place' !== get_post_type( $place_id ) || 'publish' !== get_post_status( $place_id ) ) {
+			return new WP_REST_Response( array( 'error' => 'کسب‌وکار انتخاب‌شده برای گزارش تخلف معتبر نیست.' ), 400 );
+		}
+		if ( function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $place_id ) ) {
+			return new WP_REST_Response( array( 'error' => 'این کسب‌وکار هم‌اکنون توسط مدیریت مسدود شده است.' ), 400 );
+		}
+		$place_title = get_the_title( $place_id );
+		$reasons     = function_exists( 'kojaqom_get_violation_report_reasons' ) ? kojaqom_get_violation_report_reasons() : array();
+		$reason_lbl  = isset( $reasons[ $violation_key ] ) ? $reasons[ $violation_key ] : ( $reasons['other_violation'] ?? 'گزارش تخلف' );
+		if ( '' === $subject ) {
+			$subject = mb_substr( 'گزارش تخلف کسب‌وکار: ' . $place_title, 0, 180 );
+		} elseif ( false === mb_strpos( $subject, $place_title ) ) {
+			$subject = mb_substr( 'گزارش تخلف (' . $place_title . '): ' . $subject, 0, 180 );
+		}
+		$meta_header  = 'کسب‌وکار گزارش‌شده: ' . $place_title . ' (شناسه #' . $place_id . ")\n";
+		$meta_header .= 'نوع تخلف: ' . $reason_lbl . "\n";
+		if ( '' !== $contact_phone ) {
+			$meta_header .= 'شماره تماس گزارش‌دهنده: ' . $contact_phone . "\n";
+		}
+		$full_body = $meta_header . "\nشرح گزارش:\n" . $body;
+		$priority  = 'urgent';
+	} else {
+		$place_id  = 0;
+		$full_body = '' !== $contact_phone ? ( 'شماره تماس: ' . $contact_phone . "\n\n" . $body ) : $body;
+		$priority  = 'normal';
+	}
+
+	if ( '' === $subject || '' === $body ) {
+		return new WP_REST_Response( array( 'error' => 'لطفاً موضوع و شرح کامل گزارش یا تیکت را وارد کنید.' ), 400 );
+	}
+	if ( mb_strlen( $body ) < 10 ) {
+		return new WP_REST_Response( array( 'error' => 'لطفاً توضیحات را با جزئیات بیشتری (حداقل ۱۰ کاراکتر) بنویسید تا قابل بررسی باشد.' ), 400 );
+	}
+
+	global $wpdb;
+	$t    = kojaqom_get_tables();
+	$user = wp_get_current_user();
+
+	$wpdb->insert(
+		$t['tickets'],
+		array(
+			'owner_id'         => 0,
+			'reporter_user_id' => $uid,
+			'place_id'         => $place_id > 0 ? $place_id : null,
+			'subject'          => $subject,
+			'category'         => $category,
+			'priority'         => $priority,
+			'status'           => 'open',
+			'assigned_to'      => 'violation_report' === $category ? 'واحد رسیدگی به تخلفات' : 'پشتیبانی کاربران',
+			'created_at'       => current_time( 'mysql' ),
+			'updated_at'       => current_time( 'mysql' ),
+		),
+		array( '%d', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
+	);
+
+	$ticket_id = (int) $wpdb->insert_id;
+	$wpdb->insert(
+		$t['ticket_messages'],
+		array(
+			'ticket_id'   => $ticket_id,
+			'sender_role' => 'user',
+			'sender_name' => $user instanceof WP_User && '' !== $user->display_name ? $user->display_name : 'کاربر کجاقم',
+			'body'        => $full_body,
+			'created_at'  => current_time( 'mysql' ),
+		),
+		array( '%d', '%s', '%s', '%s', '%s' )
+	);
+
+	if ( function_exists( 'kojaqom_notify_ticket_event' ) ) {
+		kojaqom_notify_ticket_event( $ticket_id, $subject, $full_body, kojaqom_get_admin_notify_email(), true );
+	}
+
+	if ( 'violation_report' === $category && function_exists( 'kojaqom_log_system_event' ) ) {
+		kojaqom_log_system_event(
+			array(
+				'log_type'  => 'audit',
+				'event_key' => 'user.violation_report',
+				'status'    => 'info',
+				'actor_id'  => $uid,
+				'ref_id'    => (string) $ticket_id,
+				'summary'   => sprintf( 'ثبت گزارش تخلف کاربر #%d برای کسب‌وکار «%s» (تیکت #%d).', $uid, $place_title, $ticket_id ),
+			)
+		);
+	}
+
+	return new WP_REST_Response(
+		array(
+			'ok'        => true,
+			'ticket_id' => $ticket_id,
+			'message'   => 'violation_report' === $category
+				? 'گزارش تخلف شما با شماره تیکت #' . $ticket_id . ' با موفقیت ثبت شد و به‌صورت محرمانه توسط تیم نظارت بررسی خواهد شد.'
+				: 'تیکت پشتیبانی شما با شماره #' . $ticket_id . ' با موفقیت ثبت شد.',
+		),
+		201
+	);
+}
+
+/**
+ * POST /kojaqom/v1/user/tickets/{id}/reply
+ * Logged-in regular user replies strictly to their own ticket (`reporter_user_id = current_user_id` and `owner_id = 0`).
+ */
+function kojaqom_rest_user_reply_ticket( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! is_user_logged_in() ) {
+		return new WP_REST_Response( array( 'error' => 'برای ارسال پاسخ ابتدا وارد حساب کاربری خود شوید.' ), 401 );
+	}
+	$uid = (int) get_current_user_id();
+	if ( ! kojaqom_check_rate_limit( 'user_tk_reply_' . $uid, 12, 600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد پاسخ‌های ارسالی بیش از حد مجاز است. کمی بعد تلاش کنید.' ), 429 );
+	}
+
+	global $wpdb;
+	$t         = kojaqom_get_tables();
+	$ticket_id = absint( $request['id'] );
+	$body      = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'body' ) ), 0, 3000 );
+
+	if ( '' === $body ) {
+		return new WP_REST_Response( array( 'error' => 'متن پاسخ الزامی است.' ), 400 );
+	}
+
+	$ticket = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['tickets']} WHERE id = %d", $ticket_id ) );
+	if ( ! $ticket ) {
+		return new WP_REST_Response( array( 'error' => 'تیکت یافت نشد.' ), 404 );
+	}
+
+	if ( (int) ( $ticket->reporter_user_id ?? 0 ) !== $uid || 0 !== (int) ( $ticket->owner_id ?? 0 ) ) {
+		return new WP_REST_Response( array( 'error' => 'دسترسی به این تیکت مجاز نیست.' ), 403 );
+	}
+
+	if ( 'closed' === (string) $ticket->status ) {
+		return new WP_REST_Response( array( 'error' => 'این تیکت بسته شده است و امکان ارسال پاسخ جدید در آن وجود ندارد.' ), 403 );
+	}
+
+	$user = wp_get_current_user();
+	$wpdb->insert(
+		$t['ticket_messages'],
+		array(
+			'ticket_id'   => $ticket_id,
+			'sender_role' => 'user',
+			'sender_name' => $user instanceof WP_User && '' !== $user->display_name ? $user->display_name : 'کاربر کجاقم',
+			'body'        => $body,
+			'created_at'  => current_time( 'mysql' ),
+		),
+		array( '%d', '%s', '%s', '%s', '%s' )
+	);
+
+	$wpdb->update(
+		$t['tickets'],
+		array(
+			'status'     => 'open',
+			'updated_at' => current_time( 'mysql' ),
+		),
+		array( 'id' => $ticket_id ),
+		array( '%s', '%s' ),
+		array( '%d' )
+	);
+
+	if ( function_exists( 'kojaqom_notify_ticket_event' ) ) {
+		kojaqom_notify_ticket_event( $ticket_id, (string) $ticket->subject, $body, kojaqom_get_admin_notify_email(), true );
+	}
+
+	return new WP_REST_Response( array( 'ok' => true, 'message' => 'پاسخ شما در تیکت ثبت شد.' ), 200 );
+}
+
+/**
  * POST /kojaqom/v1/portal/reviews/{id}/reply
  */
 function kojaqom_rest_portal_reply_review( WP_REST_Request $request ): WP_REST_Response {
@@ -1309,6 +1735,13 @@ function kojaqom_rest_portal_reply_review( WP_REST_Request $request ): WP_REST_R
 
 	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || ! kojaqom_owner_owns_place( (int) $owner->id, $place_id ) ) ) {
 		return new WP_REST_Response( array( 'error' => 'فقط مالک فعال این مکان مجاز به ثبت پاسخ است.' ), 403 );
+	}
+
+	if ( ! $is_admin && function_exists( 'kojaqom_get_place_plan_entitlements' ) ) {
+		$rev_ent = kojaqom_get_place_plan_entitlements( $place_id );
+		if ( empty( $rev_ent['can_reply_reviews'] ) ) {
+			return new WP_REST_Response( array( 'error' => 'امکان ثبت پاسخ رسمی به دیدگاه‌ها در پلن فعلی غیرفعال است. لطفاً پلن خود را ارتقا دهید.' ), 403 );
+		}
 	}
 
 	$author_label = $owner ? ( $owner->brand_name ?: $owner->name ) : wp_get_current_user()->display_name;
@@ -1378,14 +1811,18 @@ function kojaqom_rest_portal_update_place( WP_REST_Request $request ): WP_REST_R
 		return new WP_REST_Response( array( 'error' => 'شما مجاز به ویرایش این مکان نیستید.' ), 403 );
 	}
 
-	$phone     = mb_substr( sanitize_text_field( (string) $request->get_param( 'phone' ) ), 0, 36 );
-	$address   = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'address' ) ), 0, 500 );
-	$website   = esc_url_raw( (string) $request->get_param( 'website' ), array( 'http', 'https' ) );
-	$instagram = mb_substr( sanitize_text_field( (string) $request->get_param( 'instagram' ) ), 0, 100 );
-	$eitaa     = mb_substr( sanitize_text_field( (string) $request->get_param( 'eitaa' ) ), 0, 100 );
-	$telegram  = mb_substr( sanitize_text_field( (string) $request->get_param( 'telegram' ) ), 0, 100 );
-	$whatsapp  = mb_substr( sanitize_text_field( (string) $request->get_param( 'whatsapp' ) ), 0, 40 );
-	$excerpt   = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'excerpt' ) ), 0, 500 );
+	$phone                = mb_substr( sanitize_text_field( (string) $request->get_param( 'phone' ) ), 0, 36 );
+	$address              = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'address' ) ), 0, 500 );
+	$website              = esc_url_raw( (string) $request->get_param( 'website' ), array( 'http', 'https' ) );
+	$instagram            = mb_substr( sanitize_text_field( (string) $request->get_param( 'instagram' ) ), 0, 100 );
+	$eitaa                = mb_substr( sanitize_text_field( (string) $request->get_param( 'eitaa' ) ), 0, 100 );
+	$telegram             = mb_substr( sanitize_text_field( (string) $request->get_param( 'telegram' ) ), 0, 100 );
+	$whatsapp             = mb_substr( sanitize_text_field( (string) $request->get_param( 'whatsapp' ) ), 0, 40 );
+	$excerpt              = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'excerpt' ) ), 0, 500 );
+	$delivery_scope       = $request->get_param( 'delivery_scope' );
+	$neighborhood_param   = $request->get_param( 'neighborhood' );
+	$has_phys_param       = $request->get_param( 'has_physical_address' );
+	$is_online_place_curr = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id );
 
 	update_post_meta( $place_id, '_kojaqom_phone', $phone );
 	update_post_meta( $place_id, '_kojaqom_address', $address );
@@ -1394,6 +1831,34 @@ function kojaqom_rest_portal_update_place( WP_REST_Request $request ): WP_REST_R
 	update_post_meta( $place_id, '_kojaqom_eitaa', $eitaa );
 	update_post_meta( $place_id, '_kojaqom_telegram', $telegram );
 	update_post_meta( $place_id, '_kojaqom_whatsapp', $whatsapp );
+	if ( null !== $delivery_scope ) {
+		$clean_scope = sanitize_key( (string) $delivery_scope );
+		if ( in_array( $clean_scope, array( '', 'qom_only', 'qom_and_iran', 'digital_service' ), true ) ) {
+			update_post_meta( $place_id, '_kojaqom_delivery_scope', $clean_scope );
+		}
+	}
+	if ( null !== $neighborhood_param ) {
+		$hood_slug = sanitize_title( (string) $neighborhood_param );
+		if ( '' !== $hood_slug && term_exists( $hood_slug, 'place_neighborhood' ) ) {
+			wp_set_object_terms( $place_id, array( $hood_slug ), 'place_neighborhood' );
+		} elseif ( '' === $hood_slug && $is_online_place_curr ) {
+			wp_set_object_terms( $place_id, array(), 'place_neighborhood' );
+		}
+	}
+	if ( $is_online_place_curr && null !== $has_phys_param ) {
+		$enable_map = ( '1' === (string) $has_phys_param || true === $has_phys_param ) && '' !== $address;
+		update_post_meta( $place_id, '_kojaqom_has_physical_address', $enable_map ? '1' : '0' );
+		if ( $enable_map ) {
+			$raw_lat = is_numeric( $request->get_param( 'lat' ) ) ? (float) $request->get_param( 'lat' ) : 0.0;
+			$raw_lng = is_numeric( $request->get_param( 'lng' ) ) ? (float) $request->get_param( 'lng' ) : 0.0;
+			if ( $raw_lat >= -90.0 && $raw_lat <= 90.0 && 0.0 !== $raw_lat && $raw_lng >= -180.0 && $raw_lng <= 180.0 && 0.0 !== $raw_lng ) {
+				update_post_meta( $place_id, '_kojaqom_lat', $raw_lat );
+				update_post_meta( $place_id, '_kojaqom_lng', $raw_lng );
+			}
+		}
+	} elseif ( $is_online_place_curr && '' === $address ) {
+		update_post_meta( $place_id, '_kojaqom_has_physical_address', '0' );
+	}
 
 	if ( '' !== $excerpt ) {
 		wp_update_post(
@@ -1429,11 +1894,12 @@ function kojaqom_rest_portal_update_place( WP_REST_Request $request ): WP_REST_R
 	}
 
 	kojaqom_sync_place_geo_row( $place_id );
+	$is_online_place = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id );
 
 	return new WP_REST_Response(
 		array(
 			'ok'      => true,
-			'message' => 'اطلاعات مکان با موفقیت بروزرسانی شد.',
+			'message' => $is_online_place ? 'اطلاعات کسب‌وکار آنلاین با موفقیت بروزرسانی شد.' : 'اطلاعات مکان با موفقیت بروزرسانی شد.',
 		),
 		200
 	);
@@ -1483,12 +1949,21 @@ function kojaqom_rest_portal_upload_place_media( WP_REST_Request $request ): WP_
 		return new WP_REST_Response( array( 'error' => 'فقط فایل‌های تصویری معتبر با فرمت JPG، PNG یا WebP مجاز هستند.' ), 400 );
 	}
 
-	$target = sanitize_key( (string) $request->get_param( 'target' ) );
+	$target      = sanitize_key( (string) $request->get_param( 'target' ) );
+	$max_gallery = 30;
+	if ( ! $is_admin && function_exists( 'kojaqom_get_place_plan_entitlements' ) ) {
+		$media_ent   = kojaqom_get_place_plan_entitlements( $place_id );
+		$max_gallery = max( 0, min( 30, (int) ( $media_ent['max_gallery'] ?? 3 ) ) );
+	}
 	if ( 'gallery' === $target ) {
+		if ( ! $is_admin && $max_gallery <= 0 ) {
+			return new WP_REST_Response( array( 'error' => 'امکان افزودن تصویر به گالری در پلن فعلی شما فعال نیست. برای فعال‌سازی پلن خود را ارتقا دهید.' ), 403 );
+		}
 		$existing_raw = (string) get_post_meta( $place_id, '_kojaqom_gallery_ids', true );
 		$ids_check    = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $existing_raw ) ) ) ) );
-		if ( count( $ids_check ) >= 8 ) {
-			return new WP_REST_Response( array( 'error' => 'سقف ۸ تصویر در گالری مکان تکمیل شده است. ابتدا یکی از تصاویر فعلی را حذف کنید.' ), 400 );
+		if ( count( $ids_check ) >= $max_gallery ) {
+			$lim_fa = function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) $max_gallery ) : (string) $max_gallery;
+			return new WP_REST_Response( array( 'error' => sprintf( 'سقف %s تصویر در گالری مکان بر اساس پلن فعلی شما تکمیل شده است. ابتدا یکی از تصاویر فعلی را حذف کنید یا پلن را ارتقا دهید.', $lim_fa ) ), 400 );
 		}
 	}
 
@@ -1530,7 +2005,7 @@ function kojaqom_rest_portal_upload_place_media( WP_REST_Request $request ): WP_
 		$existing_raw = (string) get_post_meta( $place_id, '_kojaqom_gallery_ids', true );
 		$ids          = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $existing_raw ) ) ) ) );
 		$ids[]        = (int) $att_id;
-		update_post_meta( $place_id, '_kojaqom_gallery_ids', implode( ',', array_slice( $ids, 0, 8 ) ) );
+		update_post_meta( $place_id, '_kojaqom_gallery_ids', implode( ',', array_slice( $ids, 0, max( 1, $max_gallery ) ) ) );
 		$msg = 'تصویر جدید به گالری مکان اضافه شد.';
 	} else {
 		set_post_thumbnail( $place_id, (int) $att_id );
@@ -1734,8 +2209,9 @@ function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Respo
 		return new WP_REST_Response( array( 'error' => 'ورود مدیران کل تنها از طریق نام کاربری و رمز عبور مجاز است.' ), 403 );
 	}
 	if ( 'portal' === $context ) {
-		$owner = kojaqom_get_owner_by_wp_user( $uid );
-		if ( ! $owner || ! kojaqom_is_owner_portal_active( $owner ) ) {
+		$owner  = kojaqom_get_owner_by_wp_user( $uid );
+		$can_in = function_exists( 'kojaqom_can_owner_use_tickets' ) ? kojaqom_can_owner_use_tickets( $owner ) : kojaqom_is_owner_portal_active( $owner );
+		if ( ! $owner || ! $can_in ) {
 			return new WP_REST_Response( array( 'error' => 'دسترسی پنل کسب‌وکار برای این حساب فعال نیست.' ), 403 );
 		}
 	}
@@ -1760,9 +2236,13 @@ function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Respo
 		);
 	}
 
-	$redirect = 'account' === $context
+	$default_redirect = 'account' === $context
 		? kojaqom_get_page_url( 'account', 'my-account' )
 		: kojaqom_get_page_url( 'business_portal', 'business-portal' );
+	$raw_redirect     = trim( (string) $request->get_param( 'redirect_to' ) );
+	$redirect         = '' !== $raw_redirect && function_exists( 'wp_validate_redirect' )
+		? wp_validate_redirect( esc_url_raw( $raw_redirect ), $default_redirect )
+		: $default_redirect;
 
 	return new WP_REST_Response(
 		array(
@@ -1847,4 +2327,262 @@ function kojaqom_rest_update_pages_content( WP_REST_Request $request ): WP_REST_
 		),
 		200
 	);
+}
+
+/**
+ * POST /kojaqom/v1/portal/offers
+ * Allows verified active owners to create timed discounts & coupon codes within their active plan's quota.
+ */
+function kojaqom_rest_portal_create_offer( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'portal_offer_' . get_current_user_id(), 15, 3600 ) ) {
+		return new WP_REST_Response( array( 'error' => 'تعداد درخواست‌های ثبت تخفیف بیش از حد مجاز است. لطفاً کمی بعد تلاش کنید.' ), 429 );
+	}
+
+	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
+	$is_admin = current_user_can( 'kojaqom_manage_campaigns' );
+	if ( ! $is_admin && ! kojaqom_is_owner_portal_active( $owner ) ) {
+		return new WP_REST_Response( array( 'error' => 'دسترسی پنل کسب‌وکار شما فعال نیست.' ), 403 );
+	}
+
+	$owner_id = $owner ? (int) $owner->id : absint( $request->get_param( 'owner_id' ) );
+	$place_id = absint( $request->get_param( 'place_id' ) );
+	if ( $place_id <= 0 || 'kojaqom_place' !== get_post_type( $place_id ) ) {
+		return new WP_REST_Response( array( 'error' => 'لطفاً یک کسب‌وکار معتبر انتخاب کنید.' ), 400 );
+	}
+	if ( ! $is_admin && ( $owner_id <= 0 || ! kojaqom_owner_owns_place( $owner_id, $place_id ) ) ) {
+		return new WP_REST_Response( array( 'error' => 'کسب‌وکار انتخابی متعلق به حساب شما نیست.' ), 403 );
+	}
+	if ( $owner_id <= 0 ) {
+		$owner_id = absint( get_post_meta( $place_id, '_kojaqom_owner_id', true ) );
+	}
+
+	global $wpdb;
+	$t   = kojaqom_get_tables();
+	$now = current_time( 'mysql' );
+
+	// Enforce active plan's `max_offers` quota server-side.
+	if ( ! $is_admin && function_exists( 'kojaqom_get_place_plan_entitlements' ) ) {
+		$ent        = kojaqom_get_place_plan_entitlements( $place_id );
+		$max_offers = max( 0, (int) ( $ent['max_offers'] ?? 0 ) );
+		if ( $max_offers <= 0 ) {
+			return new WP_REST_Response( array( 'error' => 'ثبت تخفیف و کد تخفیف زمان‌دار در پلن فعلی شما فعال نیست. برای فعال‌سازی، پلن خود را به «برگزیده» یا «VIP» ارتقا دهید.' ), 403 );
+		}
+		$active_cnt = (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM {$t['offers']} WHERE place_id = %d AND status IN ('active','pending') AND expires_at >= %s",
+				$place_id,
+				$now
+			)
+		);
+		if ( $active_cnt >= $max_offers ) {
+			$lim_fa = function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) $max_offers ) : (string) $max_offers;
+			return new WP_REST_Response( array( 'error' => sprintf( 'سقف %s تخفیف فعال هم‌زمان برای این کسب‌وکار تکمیل شده است. ابتدا یکی از تخفیف‌های فعلی را حذف کنید یا پلن را ارتقا دهید.', $lim_fa ) ), 403 );
+		}
+	}
+
+	$title          = mb_substr( sanitize_text_field( (string) $request->get_param( 'title' ) ), 0, 180 );
+	$discount_label = mb_substr( sanitize_text_field( (string) $request->get_param( 'discount_label' ) ), 0, 60 );
+	$raw_code       = strtoupper( trim( (string) $request->get_param( 'coupon_code' ) ) );
+	$coupon_code    = mb_substr( preg_replace( '/[^A-Z0-9_-]/', '', $raw_code ), 0, 32 );
+	$description    = mb_substr( sanitize_textarea_field( (string) $request->get_param( 'description' ) ), 0, 800 );
+	$offer_scope    = sanitize_key( (string) $request->get_param( 'offer_scope' ) );
+	$expires_raw    = sanitize_text_field( (string) $request->get_param( 'expires_at' ) );
+
+	if ( '' === $title || '' === $discount_label ) {
+		return new WP_REST_Response( array( 'error' => 'عنوان پیشنهاد و مقدار/عنوان تخفیف (مثلاً ۲۰٪ تخفیف) الزامی است.' ), 400 );
+	}
+	if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $expires_raw ) ) {
+		return new WP_REST_Response( array( 'error' => 'لطفاً تاریخ انقضای معتبر انتخاب کنید.' ), 400 );
+	}
+	$today_str = wp_date( 'Y-m-d' );
+	$max_str   = wp_date( 'Y-m-d', time() + 180 * DAY_IN_SECONDS );
+	if ( $expires_raw < $today_str ) {
+		return new WP_REST_Response( array( 'error' => 'تاریخ انقضای تخفیف نمی‌تواند در گذشته باشد.' ), 400 );
+	}
+	if ( $expires_raw > $max_str ) {
+		$expires_raw = $max_str;
+	}
+	$expires_sql = $expires_raw . ' 23:59:59';
+
+	$is_online_place = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( $place_id );
+	$has_phys_addr   = $is_online_place && '1' === (string) get_post_meta( $place_id, '_kojaqom_has_physical_address', true );
+	if ( ! in_array( $offer_scope, array( 'in_person', 'online', 'both' ), true ) ) {
+		$offer_scope = $is_online_place ? 'online' : 'in_person';
+	}
+	if ( $is_online_place && ! $has_phys_addr && 'in_person' === $offer_scope ) {
+		$offer_scope = 'online';
+	}
+
+	// Verified owners publish immediately; unverified owners go to CRM moderation queue.
+	$status = ( $is_admin || ( $owner && ! empty( $owner->verified ) ) ) ? 'active' : 'pending';
+
+	$wpdb->insert(
+		$t['offers'],
+		array(
+			'owner_id'       => $owner_id,
+			'place_id'       => $place_id,
+			'title'          => $title,
+			'description'    => $description,
+			'coupon_code'    => $coupon_code,
+			'discount_label' => $discount_label,
+			'offer_scope'    => $offer_scope,
+			'starts_at'      => $now,
+			'expires_at'     => $expires_sql,
+			'status'         => $status,
+			'usage_clicks'   => 0,
+			'created_at'     => $now,
+			'updated_at'     => $now,
+		),
+		array( '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s', '%s' )
+	);
+
+	$msg = 'active' === $status
+		? 'تخفیف زمان‌دار شما با موفقیت منتشر شد و در صفحه پیشنهاد ویژه و کارت کسب‌وکار نمایش داده می‌شود.'
+		: 'تخفیف زمان‌دار ثبت شد و پس از تایید مدیریت کجاقم منتشر خواهد شد.';
+
+	return new WP_REST_Response(
+		array(
+			'ok'       => true,
+			'offer_id' => (int) $wpdb->insert_id,
+			'status'   => $status,
+			'message'  => $msg,
+		),
+		201
+	);
+}
+
+/**
+ * POST /kojaqom/v1/portal/offers/{id}/delete
+ * Allows active owner (or CRM campaign manager) to delete an owned timed offer.
+ */
+function kojaqom_rest_portal_delete_offer( WP_REST_Request $request ): WP_REST_Response {
+	global $wpdb;
+	$t        = kojaqom_get_tables();
+	$offer_id = absint( $request['id'] );
+	$offer    = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$t['offers']} WHERE id = %d", $offer_id ) );
+	if ( ! $offer ) {
+		return new WP_REST_Response( array( 'error' => 'تخفیف مورد نظر یافت نشد.' ), 404 );
+	}
+
+	$owner    = kojaqom_get_owner_by_wp_user( get_current_user_id() );
+	$is_admin = current_user_can( 'kojaqom_manage_campaigns' );
+	if ( ! $is_admin && ( ! kojaqom_is_owner_portal_active( $owner ) || (int) $offer->owner_id !== (int) $owner->id ) ) {
+		return new WP_REST_Response( array( 'error' => 'شما مجاز به حذف این تخفیف نیستید.' ), 403 );
+	}
+
+	$wpdb->delete( $t['offers'], array( 'id' => $offer_id ), array( '%d' ) );
+
+	return new WP_REST_Response(
+		array(
+			'ok'      => true,
+			'message' => 'تخفیف زمان‌دار با موفقیت حذف شد.',
+		),
+		200
+	);
+}
+
+/**
+ * POST /kojaqom/v1/offers/{id}/copy
+ * Public rate-limited counter when a visitor copies/reveals an active coupon code.
+ */
+function kojaqom_rest_track_offer_copy( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! kojaqom_check_rate_limit( 'offer_copy', 40, 300 ) ) {
+		return new WP_REST_Response( array( 'ok' => false ), 429 );
+	}
+
+	global $wpdb;
+	$t        = kojaqom_get_tables();
+	$offer_id = absint( $request['id'] );
+	if ( $offer_id <= 0 ) {
+		return new WP_REST_Response( array( 'ok' => false ), 400 );
+	}
+
+	$ip      = kojaqom_get_client_ip();
+	$dedup_k = 'kq_offcp_' . md5( $ip . '|' . $offer_id );
+	if ( get_transient( $dedup_k ) ) {
+		return new WP_REST_Response( array( 'ok' => true, 'dedup' => true ), 200 );
+	}
+
+	$updated = $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$t['offers']} SET usage_clicks = usage_clicks + 1 WHERE id = %d AND status = 'active'",
+			$offer_id
+		)
+	);
+	if ( $updated ) {
+		set_transient( $dedup_k, 1, 120 );
+	}
+
+	return new WP_REST_Response( array( 'ok' => true ), 200 );
+}
+
+/**
+ * POST /kojaqom/v1/admin/maps/estimate
+ * Returns tile inventory count & estimated disk usage for a Qom Province preset + zoom range.
+ */
+function kojaqom_rest_admin_maps_estimate( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! function_exists( 'kojaqom_enumerate_preset_tiles' ) ) {
+		return new WP_REST_Response( array( 'error' => 'ماژول نقشه آفلاین در دسترس نیست.' ), 500 );
+	}
+	$preset   = sanitize_key( (string) $request->get_param( 'preset' ) );
+	$min_zoom = absint( $request->get_param( 'min_zoom' ) ?: 9 );
+	$max_zoom = absint( $request->get_param( 'max_zoom' ) ?: 13 );
+	$with_lst = ! empty( $request->get_param( 'include_list' ) );
+
+	$inv = kojaqom_enumerate_preset_tiles( $preset ?: 'qom_province', $min_zoom, $max_zoom, $with_lst );
+	return new WP_REST_Response(
+		array(
+			'ok'          => true,
+			'preset'      => $inv['preset'],
+			'min_zoom'    => $inv['min_zoom'],
+			'max_zoom'    => $inv['max_zoom'],
+			'total_tiles' => $inv['total_tiles'],
+			'est_mb'      => $inv['est_mb'],
+			'capped'      => $inv['capped'],
+			'max_allowed' => $inv['max_allowed'],
+			'pack_id'     => 'v-' . gmdate( 'Ymd-His' ),
+			'tiles'       => $with_lst ? $inv['tiles'] : array(),
+		),
+		200
+	);
+}
+
+/**
+ * POST /kojaqom/v1/admin/maps/download-batch
+ * Downloads up to 15 tiles per request into a staging version folder so cPanel PHP never times out.
+ */
+function kojaqom_rest_admin_maps_download_batch( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! function_exists( 'kojaqom_download_offline_tile_batch' ) ) {
+		return new WP_REST_Response( array( 'error' => 'ماژول نقشه آفلاین در دسترس نیست.' ), 500 );
+	}
+	$pack_id      = sanitize_file_name( (string) $request->get_param( 'pack_id' ) );
+	$preset       = sanitize_key( (string) $request->get_param( 'preset' ) );
+	$template_url = trim( sanitize_text_field( (string) $request->get_param( 'template_url' ) ) );
+	$tiles        = $request->get_param( 'tiles' );
+	if ( ! is_array( $tiles ) || empty( $tiles ) ) {
+		return new WP_REST_Response( array( 'error' => 'لیست کاشی‌های این دسته خالی است.' ), 400 );
+	}
+
+	$res = kojaqom_download_offline_tile_batch( $pack_id, $tiles, $template_url, $preset ?: 'qom_province' );
+	if ( empty( $res['ok'] ) ) {
+		return new WP_REST_Response( array( 'error' => (string) ( $res['error'] ?? 'خطا در دانلود کاشی‌ها.' ) ), 400 );
+	}
+	return new WP_REST_Response( $res, 200 );
+}
+
+/**
+ * POST /kojaqom/v1/admin/maps/activate-pack
+ * Atomically activates a newly downloaded offline map pack and refreshes browser cache-buster version.
+ */
+function kojaqom_rest_admin_maps_activate_pack( WP_REST_Request $request ): WP_REST_Response {
+	if ( ! function_exists( 'kojaqom_activate_offline_map_pack' ) ) {
+		return new WP_REST_Response( array( 'error' => 'ماژول نقشه آفلاین در دسترس نیست.' ), 500 );
+	}
+	$pack_id = sanitize_file_name( (string) $request->get_param( 'pack_id' ) );
+	$source  = sanitize_key( (string) $request->get_param( 'switch_source' ) );
+	$res     = kojaqom_activate_offline_map_pack( $pack_id, $source );
+	if ( empty( $res['ok'] ) ) {
+		return new WP_REST_Response( array( 'error' => (string) ( $res['error'] ?? 'امکان فعال‌سازی بسته نقشه وجود ندارد.' ) ), 400 );
+	}
+	return new WP_REST_Response( $res, 200 );
 }

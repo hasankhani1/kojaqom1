@@ -332,8 +332,26 @@ function kojaqom_owner_owns_place( int $owner_id, int $place_id ): bool {
 }
 
 /**
- * Verify that an owner record exists and has Business Portal access enabled.
+ * Check whether an owner record is currently blocked (suspended for violation).
+ */
+function kojaqom_is_owner_blocked( ?object $owner ): bool {
+	return is_object( $owner ) && ! empty( $owner->is_blocked );
+}
+
+/**
+ * Verify that an owner record exists, is NOT blocked, and has full Business Portal access enabled.
+ * Blocked owners automatically fail this check so all edit/media/offer/branch/checkout routes lock immediately.
  */
 function kojaqom_is_owner_portal_active( ?object $owner ): bool {
-	return is_object( $owner ) && ! empty( $owner->portal_enabled );
+	return is_object( $owner ) && ! empty( $owner->portal_enabled ) && empty( $owner->is_blocked );
+}
+
+/**
+ * Verify whether an owner is allowed to access the Support Tickets section (active OR blocked-for-violation).
+ */
+function kojaqom_can_owner_use_tickets( ?object $owner ): bool {
+	if ( ! is_object( $owner ) ) {
+		return false;
+	}
+	return kojaqom_is_owner_portal_active( $owner ) || kojaqom_is_owner_blocked( $owner );
 }

@@ -29,12 +29,14 @@ function kojaqom_get_tables(): array {
 		'tasks'           => $p . 'tasks',
 		'campaigns'       => $p . 'campaigns',
 		'payments'        => $p . 'payments',
-		'logs'            => $p . 'logs',
+		'logs'              => $p . 'logs',
+		'offers'            => $p . 'offers',
+		'place_daily_stats' => $p . 'place_daily_stats',
 	);
 }
 
 /**
- * Create or update the 11 custom SQL tables using dbDelta.
+ * Create or update the 12 custom SQL tables using dbDelta.
  */
 function kojaqom_core_install_tables(): void {
 	global $wpdb;
@@ -78,13 +80,19 @@ CREATE TABLE {$t['owners']} (
 	plan_type VARCHAR(24) NOT NULL DEFAULT 'free',
 	plan_expires_at DATETIME NULL,
 	portal_enabled TINYINT(1) NOT NULL DEFAULT 1,
+	is_blocked TINYINT(1) NOT NULL DEFAULT 0,
+	blocked_at DATETIME NULL,
+	blocked_by BIGINT(20) UNSIGNED NULL,
+	internal_violation_note TEXT NULL,
+	public_block_notice VARCHAR(255) NULL,
 	notes TEXT NULL,
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY  (id),
 	KEY idx_wp_user (wp_user_id),
 	KEY idx_phone (phone),
-	KEY idx_plan (plan_type, plan_expires_at)
+	KEY idx_plan (plan_type, plan_expires_at),
+	KEY idx_blocked (is_blocked)
 ) {$charset_collate};
 
 CREATE TABLE {$t['leads']} (
@@ -96,6 +104,11 @@ CREATE TABLE {$t['leads']} (
 	phone VARCHAR(40) NOT NULL,
 	owner_name VARCHAR(191) NOT NULL,
 	address TEXT NOT NULL,
+	website VARCHAR(255) NOT NULL DEFAULT '',
+	instagram VARCHAR(120) NOT NULL DEFAULT '',
+	eitaa VARCHAR(120) NOT NULL DEFAULT '',
+	telegram VARCHAR(120) NOT NULL DEFAULT '',
+	delivery_scope VARCHAR(32) NOT NULL DEFAULT '',
 	description TEXT NULL,
 	lat DECIMAL(10,7) NULL,
 	lng DECIMAL(10,7) NULL,
@@ -155,6 +168,7 @@ CREATE TABLE {$t['communications']} (
 CREATE TABLE {$t['tickets']} (
 	id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
 	owner_id BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	reporter_user_id BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
 	place_id BIGINT(20) UNSIGNED NULL,
 	subject VARCHAR(191) NOT NULL,
 	category VARCHAR(32) NOT NULL DEFAULT 'content_edit',
@@ -165,6 +179,7 @@ CREATE TABLE {$t['tickets']} (
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY  (id),
 	KEY idx_owner_status (owner_id, status),
+	KEY idx_reporter_status (reporter_user_id, status),
 	KEY idx_place (place_id)
 ) {$charset_collate};
 
@@ -250,6 +265,40 @@ CREATE TABLE {$t['logs']} (
 	PRIMARY KEY  (id),
 	KEY idx_type_created (log_type, created_at),
 	KEY idx_status (status)
+) {$charset_collate};
+
+CREATE TABLE {$t['offers']} (
+	id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+	owner_id BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	place_id BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	title VARCHAR(191) NOT NULL,
+	description TEXT NULL,
+	coupon_code VARCHAR(64) NOT NULL DEFAULT '',
+	discount_label VARCHAR(80) NOT NULL DEFAULT '',
+	offer_scope VARCHAR(24) NOT NULL DEFAULT 'both',
+	starts_at DATETIME NULL,
+	expires_at DATETIME NOT NULL,
+	status VARCHAR(24) NOT NULL DEFAULT 'active',
+	usage_clicks BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY  (id),
+	KEY idx_status_expires (status, expires_at),
+	KEY idx_place (place_id),
+	KEY idx_owner (owner_id)
+) {$charset_collate};
+
+CREATE TABLE {$t['place_daily_stats']} (
+	id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT,
+	place_id BIGINT(20) UNSIGNED NOT NULL,
+	stat_date DATE NOT NULL,
+	views_count BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	phone_clicks BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	map_clicks BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	social_clicks BIGINT(20) UNSIGNED NOT NULL DEFAULT 0,
+	PRIMARY KEY  (id),
+	UNIQUE KEY uniq_place_day (place_id, stat_date),
+	KEY idx_stat_date (stat_date)
 ) {$charset_collate};
 ";
 

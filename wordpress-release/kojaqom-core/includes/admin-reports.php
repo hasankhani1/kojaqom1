@@ -100,7 +100,7 @@ add_action(
 						kojaqom_csv_safe_cell( $r->business_name ),
 						kojaqom_csv_safe_cell( $r->owner_name ),
 						kojaqom_csv_safe_cell( $r->phone ),
-						kojaqom_csv_safe_cell( $r->place_type ),
+						kojaqom_csv_safe_cell( kojaqom_label( 'place_type', (string) $r->place_type ) ),
 						kojaqom_csv_safe_cell( $r->crm_stage ),
 						(int) $r->priority_score,
 						(int) $r->estimated_value,
