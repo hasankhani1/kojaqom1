@@ -159,8 +159,8 @@ function kojaqom_shortcode_online_businesses(): string {
 		'paged'          => $paged,
 		'meta_query'     => $meta_query,
 	);
-	if ( function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
-		$blk_ids = kojaqom_get_blocked_place_ids();
+	if ( function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
+		$blk_ids = kojaqom_get_hidden_or_blocked_place_ids();
 		if ( ! empty( $blk_ids ) ) {
 			$args['post__not_in'] = $blk_ids;
 		}
@@ -1088,6 +1088,9 @@ function kojaqom_shortcode_business_portal(): string {
 							$pl_ent         = function_exists( 'kojaqom_get_place_plan_entitlements' ) ? kojaqom_get_place_plan_entitlements( (int) $pl->ID ) : $owner_ent;
 							$pl_max_gallery = max( 0, (int) ( $pl_ent['max_gallery'] ?? 8 ) );
 							$pl_views_val   = (int) ( ( $views_analytics['per_place'][ (int) $pl->ID ]['views_total'] ?? 0 ) );
+							$pl_vis_status  = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( (int) $pl->ID ) : 'public';
+							$pl_vis_notice  = trim( (string) get_post_meta( (int) $pl->ID, '_kojaqom_visibility_notice', true ) );
+							$pl_hide_until  = trim( (string) get_post_meta( (int) $pl->ID, '_kojaqom_hidden_until', true ) );
 							?>
 							<details class="kq-ticket-thread">
 								<summary>
@@ -1104,10 +1107,27 @@ function kojaqom_shortcode_business_portal(): string {
 										<?php if ( $pl_is_online ) : ?>
 											<span class="kq-badge kq-badge-indigo">آنلاین</span>
 										<?php endif; ?>
+										<?php if ( 'page_blocked' === $pl_vis_status ) : ?>
+											<span class="kq-badge kq-badge-danger">⛔ صفحه نمایشی مسدود</span>
+										<?php elseif ( 'temp_hidden' === $pl_vis_status ) : ?>
+											<span class="kq-badge kq-badge-amber">👁 مخفی موقت</span>
+										<?php endif; ?>
 										<span class="kq-badge"><?php echo 'publish' === $pl->post_status ? 'منتشرشده • ویرایش' : 'در انتظار تایید'; ?></span>
 									</span>
 								</summary>
 								<div class="kq-ticket-body">
+									<?php if ( 'page_blocked' === $pl_vis_status || 'temp_hidden' === $pl_vis_status ) : ?>
+										<div class="kq-alert <?php echo 'page_blocked' === $pl_vis_status ? 'kq-lock-banner' : 'kq-alert-warn'; ?>" style="margin-bottom:0.75rem;">
+											<?php if ( 'page_blocked' === $pl_vis_status ) : ?>
+												⛔ صفحه نمایشی عمومی این کسب‌وکار توسط مدیریت مسدود شده است (پنل شما همچنان باز است و می‌توانید اطلاعات را ویرایش یا تیکت ارسال کنید).
+											<?php else : ?>
+												👁 این کسب‌وکار موقتاً از نمایش عمومی مخفی شده است<?php echo '' !== $pl_hide_until ? ' (تا تاریخ ' . esc_html( function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $pl_hide_until ) : $pl_hide_until ) . ')' : ''; ?>. پنل مدیریت شما فعال است.
+											<?php endif; ?>
+											<?php if ( '' !== $pl_vis_notice ) : ?>
+												<div style="margin-top:0.35rem;font-weight:500;">توضیح مدیریت: <?php echo esc_html( $pl_vis_notice ); ?></div>
+											<?php endif; ?>
+										</div>
+									<?php endif; ?>
 									<div style="margin-bottom:0.75rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
 										<a class="kq-btn kq-btn-outline" target="_blank" rel="noopener noreferrer" href="<?php echo esc_url( get_permalink( $pl ) ); ?>">مشاهده صفحه عمومی ↗</a>
 										<button type="button" class="kq-btn kq-btn-outline" data-kq-request-blog-link="<?php echo esc_attr( (string) $pl->ID ); ?>" data-place-title="<?php echo esc_attr( get_the_title( $pl ) ); ?>">درخواست اتصال مطالب وبلاگ به این صفحه</button>
@@ -1695,7 +1715,7 @@ function kojaqom_shortcode_offers(): string {
 			$now_mysql
 		)
 	);
-	$blocked_offer_pids = function_exists( 'kojaqom_get_blocked_place_ids' ) ? kojaqom_get_blocked_place_ids() : array();
+	$blocked_offer_pids = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
 	if ( ! empty( $blocked_offer_pids ) && ! empty( $active_offers ) ) {
 		$active_offers = array_values(
 			array_filter(
@@ -2264,7 +2284,7 @@ function kojaqom_shortcode_user_tickets(): string {
 		$raw_place_id > 0
 		&& 'kojaqom_place' === get_post_type( $raw_place_id )
 		&& 'publish' === get_post_status( $raw_place_id )
-		&& ! ( function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $raw_place_id ) )
+		&& ! ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $raw_place_id ) )
 	) {
 		$target_place = get_post( $raw_place_id );
 	}
@@ -2318,7 +2338,7 @@ function kojaqom_shortcode_user_tickets(): string {
 	$saved_mobile = (string) get_user_meta( $uid, 'kojaqom_mobile', true );
 	$reasons      = function_exists( 'kojaqom_get_violation_report_reasons' ) ? kojaqom_get_violation_report_reasons() : array();
 
-	$blocked_ids   = function_exists( 'kojaqom_get_blocked_place_ids' ) ? kojaqom_get_blocked_place_ids() : array();
+	$blocked_ids   = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
 	$all_places_q  = array(
 		'post_type'      => 'kojaqom_place',
 		'post_status'    => 'publish',
@@ -2464,7 +2484,7 @@ function kojaqom_shortcode_user_tickets(): string {
 										<small class="kq-muted"><?php echo esc_html( kojaqom_jdate( (string) $tk->updated_at, true ) ); ?></small>
 									</div>
 								</div>
-								<?php if ( $tk_pid > 0 && 'publish' === get_post_status( $tk_pid ) && ! ( function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $tk_pid ) ) ) : ?>
+								<?php if ( $tk_pid > 0 && 'publish' === get_post_status( $tk_pid ) && ! ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $tk_pid ) ) ) : ?>
 									<a class="kq-link" style="font-size:0.84rem;" href="<?php echo esc_url( get_permalink( $tk_pid ) ); ?>">صفحه کسب‌وکار ↗</a>
 								<?php endif; ?>
 							</div>

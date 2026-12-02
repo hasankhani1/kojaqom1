@@ -459,6 +459,34 @@ function kojaqom_render_place_metabox( WP_Post $post ): void {
 			</td>
 		</tr>
 		<tr>
+			<th>وضعیت نمایش صفحه عمومی<br/><small style="font-weight:400;color:#64748b;">(مستقل از مسدودی و قفل پنل)</small></th>
+			<td>
+				<?php
+				$p_vis_status = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( (int) $post->ID ) : 'public';
+				$p_vis_notice = (string) get_post_meta( $post->ID, '_kojaqom_visibility_notice', true );
+				$p_hide_until = (string) get_post_meta( $post->ID, '_kojaqom_hidden_until', true );
+				$vis_bg       = 'page_blocked' === $p_vis_status ? '#fff1f2' : ( 'temp_hidden' === $p_vis_status ? '#fffbeb' : '#f8fafc' );
+				$vis_border   = 'page_blocked' === $p_vis_status ? '#fecdd3' : ( 'temp_hidden' === $p_vis_status ? '#fde68a' : '#e2e8f0' );
+				?>
+				<div style="padding:10px 12px;background:<?php echo esc_attr( $vis_bg ); ?>;border:1px solid <?php echo esc_attr( $vis_border ); ?>;border-radius:8px;max-width:660px;">
+					<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;">
+						<label style="font-weight:700;">حالت نمایش صفحه:
+							<select name="kojaqom_visibility_status" style="margin-right:6px;">
+								<option value="public" <?php selected( $p_vis_status, 'public' ); ?>>عمومی و فعال (نمایش عادی در سایت)</option>
+								<option value="temp_hidden" <?php selected( $p_vis_status, 'temp_hidden' ); ?>>👁 مخفی کردن موقت از نمایش عمومی (بدون قفل پنل مالک)</option>
+								<option value="page_blocked" <?php selected( $p_vis_status, 'page_blocked' ); ?>>⛔ مسدود کردن صفحه نمایشی کسب‌وکار (بدون قفل پنل مالک)</option>
+							</select>
+						</label>
+						<label style="font-size:12px;">مخفی موقت تا تاریخ (اختیاری):
+							<input type="date" name="kojaqom_hidden_until" value="<?php echo esc_attr( $p_hide_until ); ?>" dir="ltr" />
+						</label>
+					</div>
+					<input type="text" name="kojaqom_visibility_notice" class="large-text" value="<?php echo esc_attr( $p_vis_notice ); ?>" placeholder="پیام نمایشی عمومی برای بازدیدکنندگان / صاحب کسب‌وکار در حالت مخفی یا صفحه مسدود (اختیاری)..." />
+					<p class="description" style="margin:6px 0 0;">این تنظیم تنها صفحه نمایشی و لیست‌های عمومی همین کسب‌وکار را مخفی یا مسدود می‌کند و <strong>پنل صاحب کسب‌وکار را قفل نمی‌کند</strong>. در حالت «مخفی موقت»، اگر تاریخ پایان ثبت کنید پس از گذشت آن تاریخ صفحه خودکار عمومی می‌شود.</p>
+				</div>
+			</td>
+		</tr>
+		<tr>
 			<th>مسدودیت کسب‌وکار متخلف و پیام محرمانه داخلی</th>
 			<td>
 				<?php
@@ -806,6 +834,21 @@ add_action(
 		update_post_meta( $post_id, '_kojaqom_blue_tick', ! empty( $_POST['kojaqom_blue_tick'] ) ? '1' : '0' );
 		update_post_meta( $post_id, '_kojaqom_gold_tick', ! empty( $_POST['kojaqom_gold_tick'] ) ? '1' : '0' );
 		update_post_meta( $post_id, '_kojaqom_promotion_expires_at', sanitize_text_field( wp_unslash( $_POST['kojaqom_promotion_expires_at'] ?? '' ) ) );
+
+		// Save independent public display page visibility (public / temp_hidden / page_blocked — separate from violation block).
+		if ( isset( $_POST['kojaqom_visibility_status'] ) && function_exists( 'kojaqom_set_place_visibility_status' ) ) {
+			$prev_vis   = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( $post_id ) : 'public';
+			$new_vis    = sanitize_key( wp_unslash( $_POST['kojaqom_visibility_status'] ) );
+			$vis_notice = sanitize_text_field( wp_unslash( $_POST['kojaqom_visibility_notice'] ?? '' ) );
+			$hide_until = sanitize_text_field( wp_unslash( $_POST['kojaqom_hidden_until'] ?? '' ) );
+			if (
+				$new_vis !== $prev_vis
+				|| $vis_notice !== (string) get_post_meta( $post_id, '_kojaqom_visibility_notice', true )
+				|| $hide_until !== (string) get_post_meta( $post_id, '_kojaqom_hidden_until', true )
+			) {
+				kojaqom_set_place_visibility_status( $post_id, $new_vis, $vis_notice, $hide_until );
+			}
+		}
 
 		// Save business violation block state & confidential staff-only violation note.
 		$prev_blocked = ( '1' === (string) get_post_meta( $post_id, '_kojaqom_is_blocked', true ) );

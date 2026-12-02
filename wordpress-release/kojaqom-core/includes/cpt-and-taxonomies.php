@@ -169,8 +169,8 @@ add_action(
 			return;
 		}
 
-		// Hide blocked businesses from all public archives, search, homepage grids, and listings.
-		if ( ! $query->is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
+		// Hide blocked, display-page-blocked, and temporarily hidden businesses from all public archives, search, homepage grids, and listings.
+		if ( ! $query->is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
 			$pt           = $query->get( 'post_type' );
 			$is_place_qry = ( 'kojaqom_place' === $pt )
 				|| ( is_array( $pt ) && in_array( 'kojaqom_place', $pt, true ) )
@@ -178,7 +178,7 @@ add_action(
 				|| $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) )
 				|| $query->is_search();
 			if ( $is_place_qry ) {
-				$blocked_ids = kojaqom_get_blocked_place_ids();
+				$blocked_ids = kojaqom_get_hidden_or_blocked_place_ids();
 				if ( ! empty( $blocked_ids ) ) {
 					$existing_not_in = $query->get( 'post__not_in' );
 					$existing_not_in = is_array( $existing_not_in ) ? array_map( 'intval', $existing_not_in ) : array();
@@ -476,5 +476,96 @@ add_action(
 			array( '%s' ),
 			array( '%d', '%s' )
 		);
+	}
+);
+
+/**
+ * Admin List Table column & 1-click row actions for independent Place Display Page Visibility
+ * (Public, Temp Hidden, Page Blocked — completely separate from violation business blocking).
+ */
+add_filter(
+	'manage_kojaqom_place_posts_columns',
+	static function ( array $cols ): array {
+		$out = array();
+		foreach ( $cols as $k => $v ) {
+			$out[ $k ] = $v;
+			if ( 'title' === $k ) {
+				$out['kq_visibility'] = 'وضعیت نمایش عمومی';
+			}
+		}
+		if ( ! isset( $out['kq_visibility'] ) ) {
+			$out['kq_visibility'] = 'وضعیت نمایش عمومی';
+		}
+		return $out;
+	}
+);
+
+add_action(
+	'manage_kojaqom_place_posts_custom_column',
+	static function ( string $col, int $post_id ): void {
+		if ( 'kq_visibility' !== $col ) {
+			return;
+		}
+		$is_blk = function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $post_id );
+		$vis    = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( $post_id ) : 'public';
+		$until  = trim( (string) get_post_meta( $post_id, '_kojaqom_hidden_until', true ) );
+		if ( $is_blk ) {
+			echo '<span style="display:inline-block;padding:2px 7px;border-radius:6px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;">🚫 مسدودی تخلف</span> ';
+		}
+		if ( 'page_blocked' === $vis ) {
+			echo '<span style="display:inline-block;padding:2px 7px;border-radius:6px;background:#fee2e2;color:#991b1b;border:1px solid #fecaca;font-size:11px;font-weight:700;">⛔ صفحه نمایشی مسدود</span>';
+		} elseif ( 'temp_hidden' === $vis ) {
+			$until_txt = '' !== $until ? ' (تا ' . esc_html( function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $until ) : $until ) . ')' : '';
+			echo '<span style="display:inline-block;padding:2px 7px;border-radius:6px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-size:11px;font-weight:700;">👁 مخفی موقت' . $until_txt . '</span>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		} elseif ( ! $is_blk ) {
+			echo '<span style="display:inline-block;padding:2px 7px;border-radius:6px;background:#dcfce7;color:#166534;font-size:11px;font-weight:600;">عمومی و فعال</span>';
+		}
+	},
+	10,
+	2
+);
+
+add_filter(
+	'post_row_actions',
+	static function ( array $actions, WP_Post $post ): array {
+		if ( 'kojaqom_place' !== $post->post_type || ! current_user_can( 'edit_post', $post->ID ) ) {
+			return $actions;
+		}
+		$vis      = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( (int) $post->ID ) : 'public';
+		$base_url = admin_url( 'admin.php?action=kojaqom_set_place_vis&post_id=' . (int) $post->ID );
+		if ( 'temp_hidden' !== $vis ) {
+			$hide_url                      = wp_nonce_url( add_query_arg( 'vis', 'temp_hidden', $base_url ), 'kojaqom_place_vis_' . $post->ID );
+			$actions['kq_vis_temp_hidden'] = '<a href="' . esc_url( $hide_url ) . '" style="color:#b45309;">مخفی موقت</a>';
+		}
+		if ( 'page_blocked' !== $vis ) {
+			$blk_url                        = wp_nonce_url( add_query_arg( 'vis', 'page_blocked', $base_url ), 'kojaqom_place_vis_' . $post->ID );
+			$actions['kq_vis_page_blocked'] = '<a href="' . esc_url( $blk_url ) . '" style="color:#b91c1c;">مسدودی صفحه نمایشی</a>';
+		}
+		if ( 'public' !== $vis ) {
+			$pub_url                  = wp_nonce_url( add_query_arg( 'vis', 'public', $base_url ), 'kojaqom_place_vis_' . $post->ID );
+			$actions['kq_vis_public'] = '<a href="' . esc_url( $pub_url ) . '" style="color:#0f766e;font-weight:700;">نمایش عمومی مجدد</a>';
+		}
+		return $actions;
+	},
+	10,
+	2
+);
+
+add_action(
+	'admin_action_kojaqom_set_place_vis',
+	static function (): void {
+		$pid = absint( $_GET['post_id'] ?? 0 );
+		$vis = sanitize_key( wp_unslash( $_GET['vis'] ?? 'public' ) );
+		if ( $pid <= 0 || 'kojaqom_place' !== get_post_type( $pid ) || ! current_user_can( 'edit_post', $pid ) ) {
+			wp_die( 'دسترسی غیرمجاز' );
+		}
+		check_admin_referer( 'kojaqom_place_vis_' . $pid );
+		if ( function_exists( 'kojaqom_set_place_visibility_status' ) ) {
+			$existing_notice = (string) get_post_meta( $pid, '_kojaqom_visibility_notice', true );
+			$existing_until  = 'temp_hidden' === $vis ? (string) get_post_meta( $pid, '_kojaqom_hidden_until', true ) : '';
+			kojaqom_set_place_visibility_status( $pid, $vis, 'public' === $vis ? '' : $existing_notice, $existing_until );
+		}
+		wp_safe_redirect( admin_url( 'edit.php?post_type=kojaqom_place' ) );
+		exit;
 	}
 );

@@ -15,13 +15,32 @@ while ( have_posts() ) :
 	the_post();
 	$pid           = get_the_ID();
 	$is_blocked_pl = function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $pid );
-	if ( $is_blocked_pl && ! current_user_can( 'kojaqom_access_crm' ) ) :
+	$vis_status    = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( $pid ) : 'public';
+	$vis_notice    = trim( (string) get_post_meta( $pid, '_kojaqom_visibility_notice', true ) );
+	$hidden_until  = trim( (string) get_post_meta( $pid, '_kojaqom_hidden_until', true ) );
+	$is_staff_crm  = current_user_can( 'kojaqom_access_crm' );
+	if ( ( $is_blocked_pl || 'public' !== $vis_status ) && ! $is_staff_crm ) :
+		$badge_cls = ( $is_blocked_pl || 'page_blocked' === $vis_status ) ? 'kq-badge-danger' : 'kq-badge-amber';
+		if ( $is_blocked_pl ) {
+			$unavail_badge = 'موقتاً غیرفعال';
+			$unavail_title = 'این کسب‌وکار در حال حاضر در دسترس نیست';
+			$unavail_desc  = 'نمایش عمومی صفحه این کسب‌وکار توسط مدیریت سامانه موقتاً متوقف شده است.';
+		} elseif ( 'page_blocked' === $vis_status ) {
+			$unavail_badge = '⛔ صفحه نمایشی مسدود';
+			$unavail_title = 'صفحه نمایشی این کسب‌وکار مسدود شده است';
+			$unavail_desc  = '' !== $vis_notice ? $vis_notice : 'دسترسی عمومی به صفحه نمایشی این کسب‌وکار توسط مدیریت سامانه محدود شده است.';
+		} else {
+			$unavail_badge = '👁 مخفی موقت';
+			$unavail_title = 'این کسب‌وکار موقتاً از نمایش عمومی مخفی شده است';
+			$until_label   = '' !== $hidden_until ? ( ' (تاریخ بازگشت برنامه‌ریزی‌شده: ' . ( function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $hidden_until ) : $hidden_until ) . ')' ) : '';
+			$unavail_desc  = ( '' !== $vis_notice ? $vis_notice : 'صفحه این کسب‌وکار به‌صورت موقت توسط مدیریت سامانه مخفی شده و به‌زودی مجدداً در دسترس قرار می‌گیرد.' ) . $until_label;
+		}
 		?>
 		<section class="kq-section kq-container">
 			<div class="kq-card" style="max-width:680px;margin:2rem auto;text-align:center;">
-				<span class="kq-badge kq-badge-danger">موقتاً غیرفعال</span>
-				<h1 style="margin:0.75rem 0 0.45rem;font-size:1.45rem;">این کسب‌وکار در حال حاضر در دسترس نیست</h1>
-				<p class="kq-muted" style="margin:0 0 1.25rem;">نمایش عمومی صفحه این کسب‌وکار توسط مدیریت سامانه موقتاً متوقف شده است.</p>
+				<span class="kq-badge <?php echo esc_attr( $badge_cls ); ?>"><?php echo esc_html( $unavail_badge ); ?></span>
+				<h1 style="margin:0.75rem 0 0.45rem;font-size:1.45rem;"><?php echo esc_html( $unavail_title ); ?></h1>
+				<p class="kq-muted" style="margin:0 0 1.25rem;"><?php echo esc_html( $unavail_desc ); ?></p>
 				<a class="kq-btn kq-btn-primary" href="<?php echo esc_url( get_post_type_archive_link( 'kojaqom_place' ) ?: home_url( '/' ) ); ?>">بازگشت به کاوش کسب‌وکارهای قم</a>
 			</div>
 		</section>
@@ -91,6 +110,22 @@ while ( have_posts() ) :
 					<strong>پیام محرمانه تخلف:</strong>
 					<?php echo esc_html( '' !== (string) ( $staff_blk_info['note'] ?? '' ) ? (string) $staff_blk_info['note'] : 'توضیح محرمانه‌ای ثبت نشده است.' ); ?>
 				</p>
+			</div>
+		<?php elseif ( $is_staff_crm && 'public' !== $vis_status ) : ?>
+			<div class="kq-card <?php echo 'page_blocked' === $vis_status ? 'kq-lock-banner' : 'kq-alert-warn'; ?>" style="margin-bottom:1.15rem;">
+				<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+					<strong>
+						<?php if ( 'page_blocked' === $vis_status ) : ?>
+							⛔ پیش‌نمایش اختصاصی ادمین/اپراتور: صفحه نمایشی این کسب‌وکار مسدود است (پنل مالک همچنان باز است)
+						<?php else : ?>
+							👁 پیش‌نمایش اختصاصی ادمین/اپراتور: این کسب‌وکار موقتاً از نمایش عمومی مخفی است<?php echo '' !== $hidden_until ? ' (تا ' . esc_html( function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $hidden_until ) : $hidden_until ) . ')' : ''; ?>
+						<?php endif; ?>
+					</strong>
+					<a class="kq-btn kq-btn-outline" style="padding:0.35rem 0.75rem;font-size:0.82rem;" href="<?php echo esc_url( get_edit_post_link( $pid ) ?: admin_url( 'edit.php?post_type=kojaqom_place' ) ); ?>">تغییر وضعیت نمایش ←</a>
+				</div>
+				<?php if ( '' !== $vis_notice ) : ?>
+					<p style="margin:0.45rem 0 0;"><strong>پیام نمایشی:</strong> <?php echo esc_html( $vis_notice ); ?></p>
+				<?php endif; ?>
 			</div>
 		<?php endif; ?>
 		<nav class="kq-breadcrumbs" aria-label="مسیر راهنما">

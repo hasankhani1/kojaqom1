@@ -987,6 +987,28 @@ add_action(
 			exit;
 		}
 
+		// 6b-4. Independently hide temporarily or block ONLY a Place's public display page (without locking the owner portal).
+		if ( 'set_place_visibility' === $action ) {
+			$pid = absint( $_POST['place_id'] ?? 0 );
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) && ! current_user_can( 'edit_post', $pid ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			check_admin_referer( 'kojaqom_set_place_vis_nonce' );
+			$vis        = sanitize_key( wp_unslash( $_POST['visibility_status'] ?? 'public' ) );
+			$vis_notice = sanitize_text_field( wp_unslash( $_POST['visibility_notice'] ?? '' ) );
+			$hide_until = sanitize_text_field( wp_unslash( $_POST['hidden_until'] ?? '' ) );
+			if ( $pid > 0 && 'kojaqom_place' === get_post_type( $pid ) && function_exists( 'kojaqom_set_place_visibility_status' ) ) {
+				kojaqom_set_place_visibility_status( $pid, $vis, $vis_notice, $hide_until );
+				set_transient(
+					'kojaqom_admin_notice',
+					sprintf( 'وضعیت نمایش صفحه کسب‌وکار «%s» به «%s» تغییر یافت (پنل مالک تغییر نکرد).', get_the_title( $pid ), kojaqom_label( 'place_visibility', $vis ) ),
+					30
+				);
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
 		// 6c. Delete Business Owner (with full cascade cleanup to prevent orphan references).
 		if ( 'delete_owner' === $action ) {
 			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
@@ -2285,10 +2307,28 @@ function kojaqom_admin_render_owners(): void {
 							<?php endif; ?>
 
 							<?php if ( ! empty( $o_places ) ) : ?>
-								<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
-									<?php foreach ( $o_places as $opl ) : ?>
-										<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+								<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+									<?php foreach ( $o_places as $opl ) :
+										$opl_vis = function_exists( 'kojaqom_get_place_visibility_status' ) ? kojaqom_get_place_visibility_status( (int) $opl->ID ) : 'public';
+										?>
+										<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:<?php echo 'page_blocked' === $opl_vis ? '#fff1f2' : ( 'temp_hidden' === $opl_vis ? '#fffbeb' : '#f1f5f9' ); ?>;border:1px solid <?php echo 'page_blocked' === $opl_vis ? '#fecdd3' : ( 'temp_hidden' === $opl_vis ? '#fde68a' : '#cbd5e1' ); ?>;border-radius:6px;font-size:12px;">
 											<a href="<?php echo esc_url( get_edit_post_link( $opl->ID ) ?: '#' ); ?>"><?php echo esc_html( get_the_title( $opl ) ); ?></a>
+											<?php if ( 'page_blocked' === $opl_vis ) : ?>
+												<span style="padding:0 5px;border-radius:4px;background:#dc2626;color:#fff;font-size:10px;font-weight:700;">⛔ صفحه مسدود</span>
+											<?php elseif ( 'temp_hidden' === $opl_vis ) : ?>
+												<span style="padding:0 5px;border-radius:4px;background:#d97706;color:#fff;font-size:10px;font-weight:700;">👁 مخفی موقت</span>
+											<?php endif; ?>
+											<form method="post" style="display:inline-flex;align-items:center;gap:3px;margin:0;">
+												<?php wp_nonce_field( 'kojaqom_set_place_vis_nonce' ); ?>
+												<input type="hidden" name="kojaqom_admin_action" value="set_place_visibility" />
+												<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $opl->ID ); ?>" />
+												<select name="visibility_status" style="font-size:11px;min-height:22px;padding:0 4px;" title="وضعیت نمایش صفحه عمومی (مستقل از پنل مالک)">
+													<option value="public" <?php selected( $opl_vis, 'public' ); ?>>عمومی</option>
+													<option value="temp_hidden" <?php selected( $opl_vis, 'temp_hidden' ); ?>>مخفی موقت</option>
+													<option value="page_blocked" <?php selected( $opl_vis, 'page_blocked' ); ?>>مسدودی صفحه</option>
+												</select>
+												<button type="submit" class="button button-small" style="min-height:22px;line-height:20px;padding:0 6px;font-size:11px;">اعمال</button>
+											</form>
 											<form method="post" style="display:inline;margin:0;" onsubmit="return confirm('اتصال این کسب‌وکار از مالک جدا شود؟');">
 												<?php wp_nonce_field( 'kojaqom_detach_place_nonce' ); ?>
 												<input type="hidden" name="kojaqom_admin_action" value="detach_place_from_owner" />

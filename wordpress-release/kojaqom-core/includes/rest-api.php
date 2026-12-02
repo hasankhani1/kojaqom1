@@ -560,8 +560,8 @@ function kojaqom_rest_get_places( WP_REST_Request $request ): WP_REST_Response {
 		$args['meta_query'] = $meta_query;
 	}
 
-	if ( function_exists( 'kojaqom_get_blocked_place_ids' ) ) {
-		$blocked_ids = kojaqom_get_blocked_place_ids();
+	if ( function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
+		$blocked_ids = kojaqom_get_hidden_or_blocked_place_ids();
 		if ( ! empty( $blocked_ids ) ) {
 			if ( ! empty( $args['post__in'] ) && is_array( $args['post__in'] ) ) {
 				$args['post__in'] = array_values( array_diff( array_map( 'intval', $args['post__in'] ), $blocked_ids ) );
@@ -708,7 +708,8 @@ function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Res
 	}
 
 	$t    = kojaqom_get_tables();
-	$rows = $wpdb->get_results(
+	$hidden_ids = function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ? kojaqom_get_hidden_or_blocked_place_ids() : array();
+	$rows       = $wpdb->get_results(
 		$wpdb->prepare(
 			"SELECT g.place_id, g.lat, g.lng, g.rating,
 			 (6371 * ACOS(LEAST(1.0, COS(RADIANS(%f)) * COS(RADIANS(g.lat)) * COS(RADIANS(g.lng) - RADIANS(%f)) + SIN(RADIANS(%f)) * SIN(RADIANS(g.lat))))) AS distance_km
@@ -716,7 +717,7 @@ function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Res
 			 INNER JOIN {$wpdb->posts} p ON p.ID = g.place_id
 			 WHERE p.post_status = 'publish' AND p.post_type = 'kojaqom_place' AND g.place_type <> 'online_business' AND g.place_id != %d
 			 ORDER BY distance_km ASC
-			 LIMIT 4",
+			 LIMIT 12",
 			$lat,
 			$lng,
 			$lat,
@@ -726,7 +727,10 @@ function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Res
 
 	$items = array();
 	foreach ( (array) $rows as $row ) {
-		$pid     = (int) $row->place_id;
+		$pid = (int) $row->place_id;
+		if ( in_array( $pid, $hidden_ids, true ) ) {
+			continue;
+		}
 		$items[] = array(
 			'id'          => $pid,
 			'title'       => get_the_title( $pid ),
@@ -734,6 +738,9 @@ function kojaqom_rest_get_nearby_places( WP_REST_Request $request ): WP_REST_Res
 			'rating'      => (float) $row->rating,
 			'distance_km' => round( (float) $row->distance_km, 2 ),
 		);
+		if ( count( $items ) >= 4 ) {
+			break;
+		}
 	}
 
 	return new WP_REST_Response( array( 'items' => $items ), 200 );
@@ -1553,8 +1560,8 @@ function kojaqom_rest_user_create_ticket( WP_REST_Request $request ): WP_REST_Re
 		if ( $place_id <= 0 || 'kojaqom_place' !== get_post_type( $place_id ) || 'publish' !== get_post_status( $place_id ) ) {
 			return new WP_REST_Response( array( 'error' => 'کسب‌وکار انتخاب‌شده برای گزارش تخلف معتبر نیست.' ), 400 );
 		}
-		if ( function_exists( 'kojaqom_is_place_blocked' ) && kojaqom_is_place_blocked( $place_id ) ) {
-			return new WP_REST_Response( array( 'error' => 'این کسب‌وکار هم‌اکنون توسط مدیریت مسدود شده است.' ), 400 );
+		if ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( $place_id ) ) {
+			return new WP_REST_Response( array( 'error' => 'صفحه نمایشی این کسب‌وکار در حال حاضر مسدود یا مخفی شده است.' ), 400 );
 		}
 		$place_title = get_the_title( $place_id );
 		$reasons     = function_exists( 'kojaqom_get_violation_report_reasons' ) ? kojaqom_get_violation_report_reasons() : array();

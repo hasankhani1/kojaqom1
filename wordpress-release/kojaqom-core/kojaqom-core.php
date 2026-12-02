@@ -330,6 +330,11 @@ function kojaqom_label( string $group, string $key ): string {
 			'online'   => 'کسب‌وکارهای آنلاین قم',
 			'mixed'    => 'ترکیبی (حضوری و آنلاین)',
 		),
+		'place_visibility' => array(
+			'public'       => 'عمومی و فعال',
+			'temp_hidden'  => 'مخفی موقت از نمایش عمومی',
+			'page_blocked' => 'صفحه نمایشی مسدود',
+		),
 	);
 
 	return $maps[ $group ][ $key ] ?? $key;
@@ -1382,6 +1387,133 @@ function kojaqom_get_blocked_place_ids(): array {
 
 	$cached = array_values( array_unique( array_filter( $ids ) ) );
 	return $cached;
+}
+
+/**
+ * Return the independent public display visibility status of a Place (`public`, `temp_hidden`, or `page_blocked`).
+ * Completely separate from business violation blocking (`_kojaqom_is_blocked` / `owners.is_blocked`) and never locks the owner portal.
+ */
+function kojaqom_get_place_visibility_status( int $place_id ): string {
+	if ( $place_id <= 0 ) {
+		return 'public';
+	}
+	$status = sanitize_key( (string) get_post_meta( $place_id, '_kojaqom_visibility_status', true ) );
+	if ( ! in_array( $status, array( 'temp_hidden', 'page_blocked' ), true ) ) {
+		return 'public';
+	}
+	if ( 'temp_hidden' === $status ) {
+		$until = trim( (string) get_post_meta( $place_id, '_kojaqom_hidden_until', true ) );
+		if ( '' !== $until && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $until ) ) {
+			$today = function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+			if ( $until < $today ) {
+				return 'public';
+			}
+		}
+	}
+	return $status;
+}
+
+/**
+ * Determine whether a Place is hidden from public visitors for ANY reason
+ * (violation block, standalone display page block, or temporary hide).
+ */
+function kojaqom_is_place_publicly_unavailable( int $place_id ): bool {
+	if ( $place_id <= 0 ) {
+		return false;
+	}
+	if ( kojaqom_is_place_blocked( $place_id ) ) {
+		return true;
+	}
+	return 'public' !== kojaqom_get_place_visibility_status( $place_id );
+}
+
+/**
+ * Return all Place post IDs that must be excluded from public listings, search, maps, nearby, offers, and directories
+ * (violation-blocked places/owners + display-page-blocked places + currently active temp-hidden places).
+ *
+ * @return array<int, int>
+ */
+function kojaqom_get_hidden_or_blocked_place_ids(): array {
+	static $cached = null;
+	if ( is_array( $cached ) ) {
+		return $cached;
+	}
+
+	$ids = kojaqom_get_blocked_place_ids();
+	global $wpdb;
+	if ( isset( $wpdb->postmeta ) ) {
+		$today = function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+		$rows  = $wpdb->get_results(
+			"SELECT pm.post_id, pm.meta_value AS vis, hu.meta_value AS hidden_until
+			 FROM {$wpdb->postmeta} pm
+			 LEFT JOIN {$wpdb->postmeta} hu ON hu.post_id = pm.post_id AND hu.meta_key = '_kojaqom_hidden_until'
+			 WHERE pm.meta_key = '_kojaqom_visibility_status' AND pm.meta_value IN ('temp_hidden', 'page_blocked')"
+		);
+		foreach ( (array) $rows as $row ) {
+			$pid = (int) ( $row->post_id ?? 0 );
+			$vis = (string) ( $row->vis ?? '' );
+			if ( $pid <= 0 ) {
+				continue;
+			}
+			if ( 'page_blocked' === $vis ) {
+				$ids[] = $pid;
+				continue;
+			}
+			if ( 'temp_hidden' === $vis ) {
+				$until = trim( (string) ( $row->hidden_until ?? '' ) );
+				if ( '' === $until || ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $until ) || $until >= $today ) {
+					$ids[] = $pid;
+				}
+			}
+		}
+	}
+
+	$cached = array_values( array_unique( array_filter( $ids ) ) );
+	return $cached;
+}
+
+/**
+ * Update a Place's independent display visibility (`public`, `temp_hidden`, or `page_blocked`).
+ * Does NOT alter violation-block flags or lock the linked business owner's portal.
+ */
+function kojaqom_set_place_visibility_status( int $place_id, string $status, string $notice = '', string $hidden_until = '' ): bool {
+	if ( $place_id <= 0 ) {
+		return false;
+	}
+	$clean_status = sanitize_key( $status );
+	if ( ! in_array( $clean_status, array( 'public', 'temp_hidden', 'page_blocked' ), true ) ) {
+		$clean_status = 'public';
+	}
+	$clean_notice = mb_substr( sanitize_text_field( $notice ), 0, 240 );
+	$clean_until  = preg_match( '/^\d{4}-\d{2}-\d{2}$/', trim( $hidden_until ) ) ? trim( $hidden_until ) : '';
+	if ( 'temp_hidden' !== $clean_status ) {
+		$clean_until = '';
+	}
+
+	update_post_meta( $place_id, '_kojaqom_visibility_status', $clean_status );
+	update_post_meta( $place_id, '_kojaqom_visibility_notice', $clean_notice );
+	update_post_meta( $place_id, '_kojaqom_hidden_until', $clean_until );
+	update_post_meta( $place_id, '_kojaqom_visibility_updated_at', function_exists( 'current_time' ) ? current_time( 'mysql' ) : gmdate( 'Y-m-d H:i:s' ) );
+	update_post_meta( $place_id, '_kojaqom_visibility_updated_by', function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+
+	if ( function_exists( 'kojaqom_log_system_event' ) ) {
+		kojaqom_log_system_event(
+			array(
+				'log_type'  => 'audit',
+				'event_key' => 'place.visibility_changed',
+				'status'    => 'info',
+				'ref_id'    => (string) $place_id,
+				'summary'   => sprintf(
+					'تغییر وضعیت نمایش عمومی صفحه کسب‌وکار #%d به «%s» (مستقل از پنل مالک).',
+					$place_id,
+					kojaqom_label( 'place_visibility', $clean_status )
+				),
+				'details'   => '' !== $clean_until ? ( 'مخفی تا تاریخ: ' . $clean_until . ( '' !== $clean_notice ? ' | ' . $clean_notice : '' ) ) : $clean_notice,
+			)
+		);
+	}
+
+	return true;
 }
 
 /**

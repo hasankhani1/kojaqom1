@@ -34,6 +34,7 @@ $GLOBALS['__wp'] = array(
 	'menus'      => array(),
 	'options'    => array(),
 	'pages'      => array(),
+	'postmeta'   => array(),
 	'db_sql'     => '',
 );
 
@@ -57,9 +58,10 @@ class WP_REST_Request {
 class WP_REST_Response { public function __construct( public $data = null, public int $status = 200 ) {} }
 
 class WPDB_Stub {
-	public string $prefix = 'wp_';
-	public string $posts  = 'wp_posts';
-	public int $insert_id = 1;
+	public string $prefix   = 'wp_';
+	public string $posts    = 'wp_posts';
+	public string $postmeta = 'wp_postmeta';
+	public int $insert_id   = 1;
 	public function get_charset_collate(): string { return 'DEFAULT CHARSET=utf8mb4'; }
 	public function prepare( string $q, ...$args ): string { return $q; }
 	public function get_var( string $q ) { return 0; }
@@ -86,10 +88,23 @@ function plugin_dir_url( string $f ): string { return 'https://kojaqom.ir/wp-con
 function register_activation_hook( string $f, $cb ): void {}
 function register_deactivation_hook( string $f, $cb ): void {}
 function add_action( string $hook, $cb, int $p = 10, int $a = 1 ): void { $GLOBALS['__wp']['actions'][ $hook ][] = $cb; }
+function add_filter( string $hook, $cb, int $p = 10, int $a = 1 ): void { $GLOBALS['__wp']['actions'][ $hook ][] = $cb; }
 function do_action( string $hook, ...$args ): void {
 	foreach ( $GLOBALS['__wp']['actions'][ $hook ] ?? array() as $cb ) {
 		$cb( ...$args );
 	}
+}
+function get_post_meta( int $post_id, string $key = '', bool $single = false ) {
+	$val = $GLOBALS['__wp']['postmeta'][ $post_id ][ $key ] ?? '';
+	return $single ? $val : ( '' === $val ? array() : array( $val ) );
+}
+function update_post_meta( int $post_id, string $key, $value ): bool {
+	$GLOBALS['__wp']['postmeta'][ $post_id ][ $key ] = $value;
+	return true;
+}
+function delete_post_meta( int $post_id, string $key ): bool {
+	unset( $GLOBALS['__wp']['postmeta'][ $post_id ][ $key ] );
+	return true;
 }
 function add_shortcode( string $tag, $cb ): void { $GLOBALS['__wp']['shortcodes'][ $tag ] = $cb; }
 function register_post_type( string $pt, array $args ): void { $GLOBALS['__wp']['cpts'][ $pt ] = $args; }
@@ -391,6 +406,36 @@ $user_viol_ok       = ( false !== strpos( $GLOBALS['__wp']['db_sql'], 'reporter_
 	&& ( $unauth_create_resp instanceof WP_REST_Response && 401 === $unauth_create_resp->status )
 	&& ( $unauth_reply_resp instanceof WP_REST_Response && 401 === $unauth_reply_resp->status );
 
+// Test Standalone Public Display Visibility (page_blocked & temp_hidden independent of violation block / portal lock).
+$metaboxes_src = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom-core/includes/metaboxes.php' );
+$vis_set_pb    = kojaqom_set_place_visibility_status( 501, 'page_blocked', 'توقف نمایش صفحه عمومی برای بررسی' );
+$vis_pb_ok     = $vis_set_pb
+	&& ( 'page_blocked' === kojaqom_get_place_visibility_status( 501 ) )
+	&& kojaqom_is_place_publicly_unavailable( 501 )
+	&& ! kojaqom_is_place_blocked( 501 );
+$vis_set_th    = kojaqom_set_place_visibility_status( 502, 'temp_hidden', 'تعطیلی موقت', '2099-12-31' );
+$vis_th_ok     = $vis_set_th
+	&& ( 'temp_hidden' === kojaqom_get_place_visibility_status( 502 ) )
+	&& kojaqom_is_place_publicly_unavailable( 502 )
+	&& ! kojaqom_is_place_blocked( 502 );
+$vis_set_exp   = kojaqom_set_place_visibility_status( 503, 'temp_hidden', 'مخفی منقضی', '2020-01-01' );
+$vis_exp_ok    = $vis_set_exp
+	&& ( 'public' === kojaqom_get_place_visibility_status( 503 ) )
+	&& ! kojaqom_is_place_publicly_unavailable( 503 );
+kojaqom_set_place_visibility_status( 501, 'invalid_status_xyz' );
+$vis_allow_ok  = ( 'public' === kojaqom_get_place_visibility_status( 501 ) )
+	&& ! kojaqom_is_place_publicly_unavailable( 501 );
+$display_vis_ok = $vis_pb_ok && $vis_th_ok && $vis_exp_ok && $vis_allow_ok
+	&& ( 'عمومی و فعال' === kojaqom_label( 'place_visibility', 'public' ) )
+	&& ( 'مخفی موقت از نمایش عمومی' === kojaqom_label( 'place_visibility', 'temp_hidden' ) )
+	&& ( 'صفحه نمایشی مسدود' === kojaqom_label( 'place_visibility', 'page_blocked' ) )
+	&& function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' )
+	&& ( false !== strpos( $single_place_src, "'page_blocked'" ) )
+	&& ( false !== strpos( $single_place_src, '_kojaqom_hidden_until' ) )
+	&& ( false !== strpos( $single_place_src, 'kojaqom_get_place_visibility_status' ) )
+	&& ( false !== strpos( $metaboxes_src, 'kojaqom_visibility_status' ) )
+	&& ( false !== strpos( $metaboxes_src, 'kojaqom_hidden_until' ) );
+
 // Assertions.
 $checks = array(
 	'CPTs (4)'              => array( count( $GLOBALS['__wp']['cpts'] ), 4 ),
@@ -411,6 +456,7 @@ $checks = array(
 	'Offline Qom Map Pack'  => array( $offline_map_ok ? 1 : 0, 1 ),
 	'Violation Block & UX'  => array( $block_and_ux_ok ? 1 : 0, 1 ),
 	'User Violation Report' => array( $user_viol_ok ? 1 : 0, 1 ),
+	'Display Visibility'    => array( $display_vis_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
 	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),
