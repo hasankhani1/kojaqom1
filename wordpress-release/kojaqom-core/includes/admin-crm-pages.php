@@ -1,6 +1,6 @@
 <?php
 /**
- * Complete WordPress Admin CRM Suite (v2.3.0 — 10 operational subpages):
+ * Complete WordPress Admin CRM Suite (v2.8.0 — 10 operational subpages):
  * 1. Dashboard Overview
  * 2. Leads & Pipeline (search, filter, pagination, collapsible CRM editor, 1-click publish + auto portal account)
  * 3. Business Owners & Branches (search, pagination for both owners & branches, full edit/sync, safe orphan cleanup)
@@ -901,6 +901,34 @@ add_action(
 					array( '%d' )
 				);
 				set_transient( 'kojaqom_admin_notice', $msg, 30 );
+			}
+			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
+			exit;
+		}
+
+		// 6b-1b. Revoke all active JWT API/mobile sessions for a specific business owner.
+		if ( 'revoke_owner_jwt' === $action ) {
+			if ( ! current_user_can( 'kojaqom_manage_owners' ) ) {
+				wp_die( 'دسترسی غیرمجاز' );
+			}
+			$oid = absint( $_POST['owner_id'] ?? 0 );
+			check_admin_referer( 'kojaqom_revoke_owner_jwt_' . $oid );
+			$owner = $oid > 0 ? $wpdb->get_row( $wpdb->prepare( "SELECT id, name, wp_user_id FROM {$t['owners']} WHERE id = %d", $oid ) ) : null;
+			if ( $owner && ! empty( $owner->wp_user_id ) && function_exists( 'kojaqom_jwt_bump_user_version' ) ) {
+				kojaqom_jwt_bump_user_version( (int) $owner->wp_user_id );
+				if ( function_exists( 'kojaqom_log_system_event' ) ) {
+					kojaqom_log_system_event(
+						array(
+							'log_type'  => 'audit',
+							'event_key' => 'jwt.owner_sessions_revoked',
+							'status'    => 'ok',
+							'actor_id'  => get_current_user_id(),
+							'object_id' => $oid,
+							'summary'   => sprintf( 'تمام نشست‌های JWT صاحب کسب‌وکار «%s» (#%d) توسط مدیر باطل شد.', (string) $owner->name, $oid ),
+						)
+					);
+				}
+				set_transient( 'kojaqom_admin_notice', sprintf( 'تمام نشست‌های JWT و توکن‌های API برای «%s» باطل شد.', (string) $owner->name ), 30 );
 			}
 			wp_safe_redirect( admin_url( 'admin.php?page=kojaqom-crm-owners' ) );
 			exit;
@@ -2498,6 +2526,14 @@ function kojaqom_admin_render_owners(): void {
 							</div>
 						</td>
 						<td>
+							<?php if ( (int) ( $o->wp_user_id ?? 0 ) > 0 ) : ?>
+								<form method="post" style="margin-bottom:6px;" onsubmit="return confirm('تمام توکن‌ها و نشست‌های JWT این کاربر باطل می‌شود. ادامه می‌دهید؟');">
+									<?php wp_nonce_field( 'kojaqom_revoke_owner_jwt_' . (int) $o->id ); ?>
+									<input type="hidden" name="kojaqom_admin_action" value="revoke_owner_jwt" />
+									<input type="hidden" name="owner_id" value="<?php echo esc_attr( (string) $o->id ); ?>" />
+									<button type="submit" class="button button-small" title="لغو فوری تمام نشست‌های API و اپلیکیشن این مالک">لغو نشست‌های JWT</button>
+								</form>
+							<?php endif; ?>
 							<form method="post" onsubmit="return confirm('با حذف این مالک، ارجاع مکان‌ها، شعب و کمپین‌های مرتبط نیز پاک‌سازی می‌شود. ادامه می‌دهید؟');">
 								<?php wp_nonce_field( 'kojaqom_delete_owner_nonce' ); ?>
 								<input type="hidden" name="kojaqom_admin_action" value="delete_owner" />

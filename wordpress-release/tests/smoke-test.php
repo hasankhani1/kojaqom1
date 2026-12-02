@@ -107,7 +107,12 @@ class WPDB_Stub {
 		++$this->insert_id;
 		return 1;
 	}
+	public array $deletes   = array();
 	public function update( string $t, array $d, array $w, array $f = array(), array $wf = array() ): int { return 1; }
+	public function delete( string $t, array $w, array $wf = array() ): int {
+		$this->deletes[] = array( 'table' => $t, 'where' => $w );
+		return 1;
+	}
 	public function query( string $q ): int { return 1; }
 }
 $wpdb = new WPDB_Stub();
@@ -126,7 +131,11 @@ function plugin_dir_url( string $f ): string { return 'https://kojaqom.ir/wp-con
 function register_activation_hook( string $f, $cb ): void {}
 function register_deactivation_hook( string $f, $cb ): void {}
 function add_action( string $hook, $cb, int $p = 10, int $a = 1 ): void { $GLOBALS['__wp']['actions'][ $hook ][] = $cb; }
+function remove_action( string $hook, $cb, int $p = 10 ): bool { return true; }
 function add_filter( string $hook, $cb, int $p = 10, int $a = 1 ): void { $GLOBALS['__wp']['actions'][ $hook ][] = $cb; }
+function status_header( int $code ): void {}
+function __return_false(): bool { return false; }
+function __return_empty_string(): string { return ''; }
 function do_action( string $hook, ...$args ): void {
 	foreach ( $GLOBALS['__wp']['actions'][ $hook ] ?? array() as $cb ) {
 		$cb( ...$args );
@@ -766,6 +775,92 @@ $dup_and_rl_ok = empty( $dup_downgrade['ok'] ) && ( 'active_higher_plan' === ( $
 	&& empty( $mutex_block['ok'] ) && ( 'checkout_in_progress' === ( $mutex_block['code'] ?? '' ) )
 	&& $rl_1 && $rl_2 && ! $rl_3;
 
+// 8) WP Native REST Hardening (/wp/v2/users & wp/v2/kojaqom_place), XML-RPC disable & geo trash cleanup.
+$ep_filtered   = apply_filters(
+	'rest_endpoints',
+	array(
+		'/wp/v2/users'              => array(),
+		'/wp/v2/users/(?P<id>[\d]+)' => array(),
+		'/kojaqom/v1/places'        => array(),
+	)
+);
+$p502          = new WP_Post();
+$p502->ID      = 502;
+$rest_p502     = apply_filters( 'rest_prepare_kojaqom_place', new WP_REST_Response( array( 'id' => 502 ), 200 ), $p502, new WP_REST_Request() );
+$xmlrpc_off    = ( false === apply_filters( 'xmlrpc_enabled', true ) );
+$wpdb->deletes = array();
+do_action( 'wp_trash_post', 504 );
+$geo_trash_ok  = ! empty( $wpdb->deletes ) && ( false !== strpos( (string) $wpdb->deletes[0]['table'], 'kojaqom_place_geo' ) );
+$wp_harden_ok  = ! isset( $ep_filtered['/wp/v2/users'], $ep_filtered['/wp/v2/users/(?P<id>[\d]+)'] )
+	&& isset( $ep_filtered['/kojaqom/v1/places'] )
+	&& ( $rest_p502 instanceof WP_Error && 'kojaqom_place_unavailable' === $rest_p502->get_error_code() )
+	&& $xmlrpc_off
+	&& $geo_trash_ok;
+
+// 9) JWT issue_jwt on Citizen Register + strict CORS allowlist matcher.
+wp_set_current_user( 0 );
+$reg_jwt_resp = kojaqom_rest_auth_register(
+	new WP_REST_Request(
+		array(
+			'name'      => 'مریم قمی',
+			'email'     => 'maryam@qomtest.ir',
+			'password'  => 'StrongPass#2026',
+			'issue_jwt' => 1,
+		)
+	)
+);
+wp_set_current_user( 0 );
+update_option( 'kojaqom_site_settings', array( 'jwt_cors_origins' => "https://app.kojaqom.ir\n*" ) );
+$jwt_reg_cors_ok = ( 201 === $reg_jwt_resp->status )
+	&& ! empty( $reg_jwt_resp->data['jwt']['token'] )
+	&& ! empty( $reg_jwt_resp->data['jwt']['refresh_token'] )
+	&& ( 'https://app.kojaqom.ir' === kojaqom_jwt_match_allowed_origin( 'https://app.kojaqom.ir/' ) )
+	&& ( '' === kojaqom_jwt_match_allowed_origin( 'https://evil.example.com' ) )
+	&& ( '' === kojaqom_jwt_match_allowed_origin( '*' ) );
+
+// 10) Synced visible counts, two-way article backlinks, uninstall cleanup, form lock & v2.8.0 install guide.
+$article_src   = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/single-kojaqom_article.php' );
+$front_src     = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/front-page.php' );
+$col_arch_src  = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/archive-kojaqom_collection.php' );
+$uninstall_src = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom-core/uninstall.php' );
+$readme_src    = (string) file_get_contents( dirname( __DIR__ ) . '/README-INSTALL-FA.txt' );
+$main_js_src   = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/assets/js/main.js' );
+$polish_v28_ok = function_exists( 'kojaqom_count_visible_places_in_term' )
+	&& function_exists( 'kojaqom_get_places_linked_to_article' )
+	&& ( false !== strpos( $article_src, 'kojaqom_get_places_linked_to_article' ) )
+	&& ( false !== strpos( $front_src, 'kojaqom_count_visible_places_in_term' ) )
+	&& ( false !== strpos( $col_arch_src, 'kojaqom_get_hidden_or_blocked_place_ids' ) )
+	&& ( false !== strpos( $uninstall_src, 'kojaqom_jwt_secret_key' ) )
+	&& ( false !== strpos( $uninstall_src, 'kojaqom_jwt_refresh_tokens' ) )
+	&& ( false !== strpos( $readme_src, 'v2.8.0' ) )
+	&& ( false !== strpos( $readme_src, 'HTTP_AUTHORIZATION' ) )
+	&& ( false !== strpos( $main_js_src, 'setFormBusy' ) )
+	&& ( false !== strpos( $main_js_src, 'data-kq-checkout-plan-info' ) );
+
+// 11) UI/UX & WCAG 2.1 AA Accessibility Polish verification.
+$app_css_src    = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/assets/css/app.css' );
+$filter_bar_src = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom/template-parts/places/filter-bar.php' );
+$shortcodes_src = (string) file_get_contents( dirname( __DIR__ ) . '/kojaqom-core/includes/shortcodes.php' );
+$ui_ux_a11y_ok  = ( false !== strpos( $app_css_src, '.kq-skip-link' ) )
+	&& ( false !== strpos( $app_css_src, ':focus-visible' ) )
+	&& ( false !== strpos( $app_css_src, '.kq-btn:disabled' ) )
+	&& ( false !== strpos( $app_css_src, '.kq-form-status.is-error' ) )
+	&& ( false !== strpos( $app_css_src, 'prefers-reduced-motion' ) )
+	&& ( false !== strpos( $app_css_src, '.kq-portal-nav' ) )
+	&& ( false !== strpos( $app_css_src, '.kq-skeleton' ) )
+	&& ( false !== strpos( $header_src, 'kq-skip-link' ) )
+	&& ( false !== strpos( $header_src, 'aria-expanded="false"' ) )
+	&& ( false !== strpos( $header_src, 'id="kq-main-content"' ) )
+	&& ( false !== strpos( $header_src, 'aria-current="page"' ) )
+	&& ( false !== strpos( $filter_bar_src, 'kq-filter-advanced' ) )
+	&& ( false !== strpos( $single_place_src, 'role="dialog" aria-modal="true"' ) )
+	&& ( false !== strpos( $shortcodes_src, 'class="kq-portal-nav"' ) )
+	&& ( false !== strpos( $shortcodes_src, 'id="kq-receipt-modal" class="kq-modal"' ) )
+	&& ( false !== strpos( $shortcodes_src, 'aria-live="polite"' ) )
+	&& ( false !== strpos( $main_js_src, 'function setStatus(' ) )
+	&& ( false !== strpos( $main_js_src, 'openAccessibleModal' ) )
+	&& ( false !== strpos( $main_js_src, 'aria-expanded' ) );
+
 // Assertions.
 $checks = array(
 	'CPTs (4)'              => array( count( $GLOBALS['__wp']['cpts'] ), 4 ),
@@ -794,6 +889,10 @@ $checks = array(
 	'CMS Clean & Offer API' => array( $cms_clean_ok ? 1 : 0, 1 ),
 	'JWT WP REST Auth'      => array( $jwt_auth_ok ? 1 : 0, 1 ),
 	'No-Dup Plan & RateLim' => array( $dup_and_rl_ok ? 1 : 0, 1 ),
+	'WP v2 REST & XMLRPC'   => array( $wp_harden_ok ? 1 : 0, 1 ),
+	'JWT Reg & CORS Allow'  => array( $jwt_reg_cors_ok ? 1 : 0, 1 ),
+	'Counts/Links/Uninst'   => array( $polish_v28_ok ? 1 : 0, 1 ),
+	'UI/UX & A11y Polish'   => array( $ui_ux_a11y_ok ? 1 : 0, 1 ),
 	'Gateways ZP+Zibal'     => array( $gw_ok ? 1 : 0, 1 ),
 	'SMS Mobile Normalizer' => array( $sms_ok ? 1 : 0, 1 ),
 	'SMS Readiness Gate'    => array( $sms_ready_ok ? 1 : 0, 1 ),

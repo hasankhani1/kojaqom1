@@ -1,7 +1,7 @@
 <?php
 /**
  * Daily WP-Cron automation for expiring VIP/Featured slots, downgrading expired owner plans,
- * sending renewal reminders, and dispatching signed CRM webhooks (v2.1.0).
+ * sending renewal reminders, and dispatching signed CRM webhooks (v2.8.0).
  *
  * @package KojaQomCore
  */

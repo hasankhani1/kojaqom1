@@ -36,6 +36,40 @@ while ( have_posts() ) :
 			<img class="kq-article-cover" src="<?php echo esc_url( kojaqom_get_card_image( get_the_ID() ) ); ?>" alt="<?php the_title_attribute(); ?>" />
 			<div class="kq-prose"><?php the_content(); ?></div>
 		</div>
+
+		<?php
+		$linked_place_ids = function_exists( 'kojaqom_get_places_linked_to_article' )
+			? kojaqom_get_places_linked_to_article( (int) get_the_ID(), 6 )
+			: array();
+		if ( ! empty( $linked_place_ids ) ) :
+			$lp_query = new WP_Query(
+				array(
+					'post_type'      => 'kojaqom_place',
+					'post_status'    => 'publish',
+					'post__in'       => $linked_place_ids,
+					'orderby'        => 'post__in',
+					'posts_per_page' => count( $linked_place_ids ),
+				)
+			);
+			if ( $lp_query->have_posts() ) :
+				?>
+				<section class="kq-section" style="padding-bottom:0;">
+					<div class="kq-section-head">
+						<div>
+							<h2>کسب‌وکارها و مکان‌های مرتبط با این مطلب</h2>
+							<p class="kq-muted">مجموعه‌ها و کسب‌وکارهای معرفی‌شده در این راهنمای شهری قم</p>
+						</div>
+					</div>
+					<div class="kq-grid-3">
+						<?php while ( $lp_query->have_posts() ) : $lp_query->the_post(); ?>
+							<?php get_template_part( 'template-parts/places/card' ); ?>
+						<?php endwhile; wp_reset_postdata(); ?>
+					</div>
+				</section>
+				<?php
+			endif;
+		endif;
+		?>
 	</article>
 	<?php
 endwhile;

@@ -436,35 +436,98 @@ add_action(
 );
 
 /**
- * Emit strict allowlisted CORS headers for mobile/headless clients using JWT Bearer Auth.
+ * Match an HTTP Origin header strictly against the admin-configured allowlist (never wildcard `*`).
+ */
+function kojaqom_jwt_match_allowed_origin( string $origin ): string {
+	$origin = rtrim( trim( $origin ), '/' );
+	if ( '' === $origin ) {
+		return '';
+	}
+	$settings = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
+	$raw_list = (string) ( $settings['jwt_cors_origins'] ?? '' );
+	if ( '' === trim( $raw_list ) ) {
+		return '';
+	}
+	$lines = preg_split( '/[\r\n,]+/', $raw_list );
+	foreach ( (array) $lines as $allowed ) {
+		$allowed = rtrim( trim( (string) $allowed ), '/' );
+		if ( '' !== $allowed && '*' !== $allowed && hash_equals( $allowed, $origin ) ) {
+			return $allowed;
+		}
+	}
+	return '';
+}
+
+/**
+ * Handle CORS preflight OPTIONS requests early for KojaQom / JWT REST API routes on allowlisted origins.
+ */
+add_action(
+	'init',
+	static function (): void {
+		$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) );
+		if ( 'OPTIONS' !== $method ) {
+			return;
+		}
+		$uri = (string) ( $_SERVER['REQUEST_URI'] ?? '' );
+		if ( false === strpos( $uri, '/jwt-auth/v1/' ) && false === strpos( $uri, '/kojaqom/v1/' ) ) {
+			return;
+		}
+		$origin  = isset( $_SERVER['HTTP_ORIGIN'] ) ? (string) $_SERVER['HTTP_ORIGIN'] : '';
+		$matched = kojaqom_jwt_match_allowed_origin( $origin );
+		if ( '' === $matched ) {
+			return;
+		}
+		if ( ! headers_sent() ) {
+			status_header( 204 );
+			header( 'Access-Control-Allow-Origin: ' . $matched );
+			header( 'Vary: Origin', false );
+			header( 'Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS' );
+			header( 'Access-Control-Allow-Headers: Authorization, Content-Type, X-WP-Nonce, Idempotency-Key' );
+			header( 'Access-Control-Max-Age: 600' );
+		}
+		exit;
+	},
+	1
+);
+
+/**
+ * Emit strict allowlisted CORS headers and anti-caching headers on sensitive auth/JWT/account REST endpoints.
  * Never emits wildcard `*` on authenticated REST endpoints.
  */
 add_filter(
 	'rest_pre_serve_request',
-	static function ( $served ) {
-		$origin = isset( $_SERVER['HTTP_ORIGIN'] ) ? trim( (string) $_SERVER['HTTP_ORIGIN'] ) : '';
-		if ( '' === $origin || headers_sent() ) {
+	static function ( $served, $result = null, $request = null ) {
+		if ( headers_sent() ) {
 			return $served;
 		}
-		$settings = function_exists( 'kojaqom_get_site_settings' ) ? kojaqom_get_site_settings() : array();
-		$raw_list = (string) ( $settings['jwt_cors_origins'] ?? '' );
-		if ( '' === trim( $raw_list ) ) {
-			return $served;
+
+		// Prevent browsers, proxies, and CDNs from caching tokens, OTP/login responses, or private account data.
+		$route = ( $request instanceof WP_REST_Request && method_exists( $request, 'get_route' ) )
+			? (string) $request->get_route()
+			: '';
+		if ( '' !== $route && preg_match( '#^/(?:jwt-auth/v1/|kojaqom/v1/(?:jwt|auth|account)/)#', $route ) ) {
+			header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0' );
+			header( 'Pragma: no-cache' );
 		}
-		$lines = preg_split( '/[\r\n,]+/', $raw_list );
-		foreach ( (array) $lines as $allowed ) {
-			$allowed = rtrim( trim( (string) $allowed ), '/' );
-			if ( '' !== $allowed && '*' !== $allowed && hash_equals( $allowed, rtrim( $origin, '/' ) ) ) {
-				header( 'Access-Control-Allow-Origin: ' . $allowed );
-				header( 'Vary: Origin', false );
-				header( 'Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS' );
-				header( 'Access-Control-Allow-Headers: Authorization, Content-Type, X-WP-Nonce, Idempotency-Key' );
-				break;
+
+		$origin  = isset( $_SERVER['HTTP_ORIGIN'] ) ? (string) $_SERVER['HTTP_ORIGIN'] : '';
+		$matched = '' !== $origin ? kojaqom_jwt_match_allowed_origin( $origin ) : '';
+		if ( '' !== $matched ) {
+			header( 'Access-Control-Allow-Origin: ' . $matched );
+			header( 'Vary: Origin', false );
+			header( 'Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS' );
+			header( 'Access-Control-Allow-Headers: Authorization, Content-Type, X-WP-Nonce, Idempotency-Key' );
+			header( 'Access-Control-Max-Age: 600' );
+			if ( 'OPTIONS' === strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) {
+				status_header( 204 );
+				return true;
 			}
 		}
+
 		return $served;
 	},
-	15
+	15,
+	3
 );
 
 /**

@@ -45,6 +45,7 @@ $options = array(
 	'kojaqom_site_settings',
 	'kojaqom_plan_entitlements',
 	'kojaqom_map_settings',
+	'kojaqom_jwt_secret_key',
 	'kojaqom_homepage_sections',
 	'kojaqom_pages_content',
 	'kojaqom_page_ids',
@@ -55,6 +56,30 @@ $options = array(
 
 foreach ( $options as $opt ) {
 	delete_option( $opt );
+}
+
+// Clean KojaQom user metadata (JWT sessions/versions, verified mobile numbers, saved bookmarks).
+$user_meta_keys = array(
+	'kojaqom_jwt_token_version',
+	'kojaqom_jwt_refresh_tokens',
+	'kojaqom_mobile',
+	'_kojaqom_bookmarks',
+);
+if ( function_exists( 'delete_metadata' ) ) {
+	foreach ( $user_meta_keys as $mkey ) {
+		delete_metadata( 'user', 0, $mkey, '', true );
+	}
+}
+
+// Clean residual KojaQom transients (rate-limits, idempotency, OTP, JWT revocations, checkout locks).
+if ( isset( $wpdb->options ) ) {
+	$wpdb->query(
+		"DELETE FROM {$wpdb->options}
+		 WHERE option_name LIKE '\_transient\_kq\_%'
+		    OR option_name LIKE '\_transient\_timeout\_kq\_%'
+		    OR option_name LIKE '\_transient\_kojaqom\_%'
+		    OR option_name LIKE '\_transient\_timeout\_kojaqom\_%'"
+	);
 }
 
 $roles = array(

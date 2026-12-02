@@ -188,8 +188,13 @@ add_action(
 );
 
 /**
- * Send defensive HTTP security headers on frontend WordPress responses.
+ * Send defensive HTTP security headers on frontend WordPress responses & hide WP version generator.
  */
+if ( function_exists( 'remove_action' ) ) {
+	remove_action( 'wp_head', 'wp_generator' );
+}
+add_filter( 'the_generator', '__return_empty_string' );
+
 add_action(
 	'send_headers',
 	static function (): void {
@@ -197,6 +202,7 @@ add_action(
 			return;
 		}
 		header( 'X-Content-Type-Options: nosniff' );
+		header( 'X-Frame-Options: SAMEORIGIN' );
 		header( 'Referrer-Policy: strict-origin-when-cross-origin' );
 		header( 'Permissions-Policy: camera=(), microphone=()' );
 	}

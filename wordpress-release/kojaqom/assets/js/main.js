@@ -1,8 +1,8 @@
 /**
- * KojaQom Frontend Interactivity (v2.3.0):
+ * KojaQom Frontend Interactivity (v2.8.0):
  * Mobile menu, Bookmarks manager, Lead Click Tracking, Nearby Places, Share button,
  * Public Place Submission, Contact Us, Error Reports, Gallery Lightbox, SMS OTP Login,
- * Portal Media Upload, and Business Portal REST Forms.
+ * Portal Media Upload, Checkout Plan Protection, and Business Portal REST Forms.
  */
 (function () {
   'use strict';
@@ -34,6 +34,54 @@
 
   function toFaDigits(num) {
     return String(num).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'[Number(d)]; });
+  }
+
+  function setStatus(el, message, state) {
+    if (!el) return;
+    if (!el.getAttribute('role')) el.setAttribute('role', 'status');
+    if (!el.getAttribute('aria-live')) el.setAttribute('aria-live', 'polite');
+    el.classList.remove('is-loading', 'is-success', 'is-error');
+    const text = String(message || '').trim();
+    if (!text) {
+      el.textContent = '';
+      return;
+    }
+    if (state === 'error') {
+      el.classList.add('is-error');
+      el.textContent = text.startsWith('⚠') ? text : ('⚠ ' + text);
+    } else if (state === 'success') {
+      el.classList.add('is-success');
+      el.textContent = text.startsWith('✓') ? text : ('✓ ' + text);
+    } else if (state === 'loading') {
+      el.classList.add('is-loading');
+      el.textContent = text;
+    } else {
+      el.textContent = text;
+    }
+  }
+
+  function openAccessibleModal(modalEl, triggerEl) {
+    if (!modalEl) return;
+    modalEl._kqPrevFocus = triggerEl || document.activeElement;
+    modalEl.hidden = false;
+    const focusTarget = modalEl.querySelector(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]'
+    );
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      setTimeout(function () {
+        if (!modalEl.hidden) focusTarget.focus();
+      }, 20);
+    }
+  }
+
+  function closeAccessibleModal(modalEl) {
+    if (!modalEl || modalEl.hidden) return;
+    modalEl.hidden = true;
+    const prev = modalEl._kqPrevFocus;
+    modalEl._kqPrevFocus = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      prev.focus();
+    }
   }
 
   function createCommentBadge(count) {
@@ -69,6 +117,7 @@
 
   window.kojaqomUtils = {
     toFaDigits: toFaDigits,
+    setStatus: setStatus,
     createCommentBadge: createCommentBadge,
   };
 
@@ -133,12 +182,30 @@
     });
   }
 
-  // 1. Mobile drawer toggle.
+  // 1. Mobile drawer toggle (with ARIA sync, outside-click & Escape close).
   const menuBtn = document.getElementById('kq-mobile-menu-btn');
   const drawer = document.getElementById('kq-mobile-drawer');
+  function setDrawerOpen(isOpen, restoreFocus) {
+    if (!menuBtn || !drawer) return;
+    drawer.hidden = !isOpen;
+    menuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    menuBtn.setAttribute('aria-label', isOpen ? 'بستن منو' : 'باز کردن منو');
+    menuBtn.textContent = isOpen ? '✕' : '☰';
+    if (!isOpen && restoreFocus && typeof menuBtn.focus === 'function') {
+      menuBtn.focus();
+    }
+  }
   if (menuBtn && drawer) {
     menuBtn.addEventListener('click', function () {
-      drawer.hidden = !drawer.hidden;
+      setDrawerOpen(drawer.hidden, false);
+    });
+    drawer.addEventListener('click', function (e) {
+      if (e.target.closest('a')) setDrawerOpen(false, false);
+    });
+    document.addEventListener('click', function (e) {
+      if (!drawer.hidden && !drawer.contains(e.target) && !menuBtn.contains(e.target)) {
+        setDrawerOpen(false, false);
+      }
     });
   }
 
@@ -165,20 +232,47 @@
   const bmGrid = document.getElementById('kq-bookmarks-grid');
   const clearBmBtn = document.getElementById('kq-clear-bookmarks');
 
+  function renderBookmarkSkeletons(count) {
+    if (!bmGrid) return;
+    bmGrid.setAttribute('aria-busy', 'true');
+    bmGrid.textContent = '';
+    const total = Math.min(Math.max(1, count), 3);
+    for (let i = 0; i < total; i++) {
+      const sk = document.createElement('div');
+      sk.className = 'kq-skeleton-card';
+      sk.setAttribute('aria-hidden', 'true');
+      const thumb = document.createElement('div');
+      thumb.className = 'kq-skeleton kq-skeleton-thumb';
+      const l1 = document.createElement('div');
+      l1.className = 'kq-skeleton kq-skeleton-line';
+      l1.style.width = '75%';
+      const l2 = document.createElement('div');
+      l2.className = 'kq-skeleton kq-skeleton-line';
+      l2.style.width = '48%';
+      sk.appendChild(thumb);
+      sk.appendChild(l1);
+      sk.appendChild(l2);
+      bmGrid.appendChild(sk);
+    }
+  }
+
   function renderBookmarksPage() {
     if (!bmGrid) return;
     const ids = getBookmarks();
     bmGrid.textContent = '';
     if (!ids.length) {
+      bmGrid.removeAttribute('aria-busy');
       const empty = document.createElement('div');
       empty.className = 'kq-card kq-muted';
       empty.textContent = bmGrid.getAttribute('data-empty-text') || 'هنوز مکانی را نشان نکرده‌اید. از دکمه «نشان کردن» در صفحه هر مکان استفاده کنید.';
       bmGrid.appendChild(empty);
       return;
     }
+    renderBookmarkSkeletons(ids.length);
     fetch(cfg.restUrl + 'places?ids=' + encodeURIComponent(ids.join(',')))
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        bmGrid.removeAttribute('aria-busy');
         bmGrid.textContent = '';
         const items = Array.isArray(data.items) ? data.items : [];
         items.forEach(function (item) {
@@ -250,7 +344,8 @@
         });
       })
       .catch(function () {
-        bmGrid.textContent = 'خطا در بارگذاری مکان‌های نشان‌شده.';
+        bmGrid.removeAttribute('aria-busy');
+        bmGrid.textContent = '⚠ خطا در بارگذاری مکان‌های نشان‌شده.';
       });
   }
   if (bmGrid) renderBookmarksPage();
@@ -308,6 +403,7 @@
       fetch(cfg.restUrl + 'places/' + encodeURIComponent(pid) + '/nearby')
         .then(function (r) { return r.json(); })
         .then(function (data) {
+          nearbyList.removeAttribute('aria-busy');
           nearbyList.textContent = '';
           const items = Array.isArray(data.items) ? data.items : [];
           if (!items.length) {
@@ -331,7 +427,8 @@
           });
         })
         .catch(function () {
-          nearbyList.textContent = 'خطا در دریافت مکان‌های نزدیک.';
+          nearbyList.removeAttribute('aria-busy');
+          nearbyList.textContent = '⚠ خطا در دریافت مکان‌های نزدیک.';
         });
     }
   }
@@ -344,48 +441,64 @@
     if (!modalEl) return;
     document.querySelectorAll(openSelector).forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalEl.hidden = false;
+        openAccessibleModal(modalEl, btn);
       });
     });
     document.querySelectorAll(closeSelector).forEach(function (btn) {
       btn.addEventListener('click', function () {
-        modalEl.hidden = true;
+        closeAccessibleModal(modalEl);
       });
     });
     modalEl.addEventListener('click', function (e) {
-      if (e.target === modalEl) modalEl.hidden = true;
+      if (e.target === modalEl) closeAccessibleModal(modalEl);
     });
   }
 
   bindModal(reportModal, '[data-kq-open-report]', '[data-kq-close-report]');
   bindModal(claimModal, '[data-kq-open-claim]', '[data-kq-close-claim]');
 
-  // 7. REST Form bindings.
+  // 7. REST Form bindings (with unified anti-double-submit lock & semantic status).
+  function setFormBusy(form, busy) {
+    if (!form) return;
+    form.dataset.kqSubmitting = busy ? '1' : '0';
+    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(function (btn) {
+      btn.disabled = Boolean(busy);
+    });
+  }
+
   function bindRestForm(selector, endpointResolver, opts) {
     const options = opts || {};
     document.querySelectorAll(selector).forEach(function (form) {
       form.addEventListener('submit', async function (e) {
         e.preventDefault();
+        if (form.dataset.kqSubmitting === '1') return;
         const statusEl = form.querySelector('[data-kq-form-status]');
-        if (statusEl) statusEl.textContent = 'در حال ارسال...';
+        setFormBusy(form, true);
+        setStatus(statusEl, 'در حال ارسال...', 'loading');
         const fd = new FormData(form);
         const payload = {};
         fd.forEach(function (val, key) { payload[key] = val; });
         if (typeof options.transformPayload === 'function') {
           options.transformPayload(payload, form);
         }
+        let willReload = false;
         try {
           const endpoint = typeof endpointResolver === 'function' ? endpointResolver(form) : endpointResolver;
           const res = await apiPost(endpoint, payload);
-          if (statusEl) statusEl.textContent = res.message || 'با موفقیت ثبت شد.';
+          setStatus(statusEl, res.message || 'با موفقیت ثبت شد.', 'success');
           if (!options.keepValues) {
             form.reset();
           }
           if (options.reloadAfter) {
+            willReload = true;
             setTimeout(function () { window.location.reload(); }, 700);
           }
         } catch (err) {
-          if (statusEl) statusEl.textContent = err.message || 'خطا در ارسال اطلاعات';
+          setStatus(statusEl, err.message || 'خطا در ارسال اطلاعات', 'error');
+        } finally {
+          if (!willReload) {
+            setFormBusy(form, false);
+          }
         }
       });
     });
@@ -573,12 +686,17 @@
     const vipBtn = checkoutBox.querySelector('[data-kq-checkout-plan="vip"]');
     const gwLabel = checkoutBox.getAttribute('data-gw-label') || 'زرین‌پال / زیبال';
 
+    const planInfoEl = checkoutBox.querySelector('[data-kq-checkout-plan-info]');
+
     function syncCheckoutLabels() {
       if (!placeSel || !placeSel.options || placeSel.selectedIndex < 0) return;
       const opt = placeSel.options[placeSel.selectedIndex];
       const isOnline = opt.getAttribute('data-place-type') === 'online_business';
       const featLbl = opt.getAttribute('data-feat-label');
       const vipLbl = opt.getAttribute('data-vip-label');
+      const activePlan = opt.getAttribute('data-active-plan') || 'free';
+      const planExp = opt.getAttribute('data-plan-exp') || '';
+      const daysLeft = Number(opt.getAttribute('data-days-left') || '0');
       if (featBtn && featLbl) featBtn.textContent = featLbl;
       if (vipBtn && vipLbl) vipBtn.textContent = vipLbl;
       if (titleEl) {
@@ -588,8 +706,37 @@
       }
       if (subEl) {
         subEl.textContent = isOnline
-          ? 'کسب‌وکار آنلاین مورد نظر را انتخاب کرده و پکیج ماهانه ویژه بخش آنلاین را از طریق (' + gwLabel + ') فعال کنید.'
-          : 'مکان مورد نظر را انتخاب کرده و پکیج ماهانه را به صورت آنلاین (' + gwLabel + ') فعال کنید.';
+          ? 'کسب‌وکار آنلاین مورد نظر را انتخاب کرده و پکیج ویژه بخش آنلاین را از طریق (' + gwLabel + ') فعال کنید.'
+          : 'مکان مورد نظر را انتخاب کرده و پکیج تبلیغاتی را به صورت آنلاین (' + gwLabel + ') فعال کنید.';
+      }
+
+      const featBlocked = activePlan === 'vip' || (activePlan === 'featured' && daysLeft > 7);
+      const vipBlocked = activePlan === 'vip' && daysLeft > 7;
+      if (featBtn) {
+        featBtn.disabled = featBlocked;
+        featBtn.title = activePlan === 'vip'
+          ? 'پکیج VIP این کسب‌وکار هم‌اکنون فعال است'
+          : (featBlocked ? 'پکیج برگزیده بیش از ۷ روز اعتبار دارد' : '');
+      }
+      if (vipBtn) {
+        vipBtn.disabled = vipBlocked;
+        vipBtn.title = vipBlocked ? 'پکیج VIP بیش از ۷ روز اعتبار دارد و از ۷ روز مانده به انقضا قابل تمدید است' : '';
+      }
+      if (planInfoEl) {
+        if (activePlan === 'vip' && planExp) {
+          planInfoEl.hidden = false;
+          planInfoEl.textContent = daysLeft > 7
+            ? 'پکیج فعلی این کسب‌وکار: ★ VIP (فعال تا ' + planExp + ' — تمدید از ۷ روز مانده به انقضا فعال می‌شود).'
+            : 'پکیج فعلی این کسب‌وکار: ★ VIP (فعال تا ' + planExp + ' — آماده تمدید).';
+        } else if (activePlan === 'featured' && planExp) {
+          planInfoEl.hidden = false;
+          planInfoEl.textContent = daysLeft > 7
+            ? 'پکیج فعلی این کسب‌وکار: برگزیده (فعال تا ' + planExp + '). در صورت تمایل می‌توانید به VIP ارتقا دهید.'
+            : 'پکیج فعلی این کسب‌وکار: برگزیده (فعال تا ' + planExp + ' — آماده تمدید یا ارتقا به VIP).';
+        } else {
+          planInfoEl.hidden = true;
+          planInfoEl.textContent = '';
+        }
       }
     }
 
@@ -602,14 +749,14 @@
     let checkoutBusy = false;
     checkoutBtns.forEach(function (btn) {
       btn.addEventListener('click', async function () {
-        if (checkoutBusy) return;
+        if (checkoutBusy || btn.disabled) return;
         checkoutBusy = true;
         checkoutBtns.forEach(function (b) { b.disabled = true; });
         const planType = btn.getAttribute('data-kq-checkout-plan');
         const placeId = placeSel ? Number(placeSel.value) : 0;
         const gateway = gwSel ? String(gwSel.value || '') : '';
         const idemKey = 'chk-' + placeId + '-' + planType + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
-        if (statusEl) statusEl.textContent = 'در حال اتصال به درگاه پرداخت...';
+        setStatus(statusEl, 'در حال اتصال به درگاه پرداخت...', 'loading');
         try {
           const res = await apiPost(
             'portal/checkout',
@@ -619,14 +766,14 @@
           if (res && res.payment_url) {
             window.location.href = res.payment_url;
             return;
-          } else if (statusEl) {
-            statusEl.textContent = (res && res.error) || 'پاسخ نامعتبر از درگاه پرداخت.';
+          } else {
+            setStatus(statusEl, (res && res.error) || 'پاسخ نامعتبر از درگاه پرداخت.', 'error');
           }
         } catch (err) {
-          if (statusEl) statusEl.textContent = err.message || 'خطا در شروع فرآیند پرداخت.';
+          setStatus(statusEl, err.message || 'خطا در شروع فرآیند پرداخت.', 'error');
         }
         checkoutBusy = false;
-        checkoutBtns.forEach(function (b) { b.disabled = false; });
+        syncCheckoutLabels();
       });
     });
   }
@@ -635,14 +782,17 @@
   document.querySelectorAll('[data-kq-portal-media-upload]').forEach(function (form) {
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (form.dataset.kqSubmitting === '1') return;
       const placeId = form.getAttribute('data-kq-portal-media-upload');
       const statusEl = form.querySelector('[data-kq-form-status]');
       const fileInput = form.querySelector('input[type="file"]');
       if (!placeId || !fileInput || !fileInput.files || !fileInput.files.length) {
-        if (statusEl) statusEl.textContent = 'لطفاً یک تصویر معتبر انتخاب کنید.';
+        setStatus(statusEl, 'لطفاً یک تصویر معتبر انتخاب کنید.', 'error');
         return;
       }
-      if (statusEl) statusEl.textContent = 'در حال بارگذاری تصویر...';
+      setFormBusy(form, true);
+      setStatus(statusEl, 'در حال بارگذاری تصویر...', 'loading');
+      let willReload = false;
       try {
         const fd = new FormData(form);
         const res = await fetch(cfg.restUrl + 'portal/places/' + encodeURIComponent(placeId) + '/media', {
@@ -654,11 +804,16 @@
         if (!res.ok) {
           throw new Error(data.error || 'خطا در بارگذاری تصویر.');
         }
-        if (statusEl) statusEl.textContent = data.message || 'تصویر با موفقیت بارگذاری شد.';
+        setStatus(statusEl, data.message || 'تصویر با موفقیت بارگذاری شد.', 'success');
         form.reset();
+        willReload = true;
         setTimeout(function () { window.location.reload(); }, 700);
       } catch (err) {
-        if (statusEl) statusEl.textContent = err.message || 'خطا در بارگذاری تصویر.';
+        setStatus(statusEl, err.message || 'خطا در بارگذاری تصویر.', 'error');
+      } finally {
+        if (!willReload) {
+          setFormBusy(form, false);
+        }
       }
     });
   });
@@ -816,17 +971,17 @@
             target.textContent = f === 'id' ? ('#' + val) : val;
           }
         });
-        receiptModal.hidden = false;
+        openAccessibleModal(receiptModal, btn);
       });
     });
     receiptModal.querySelectorAll('[data-kq-close-receipt]').forEach(function (btn) {
-      btn.addEventListener('click', function () { receiptModal.hidden = true; });
+      btn.addEventListener('click', function () { closeAccessibleModal(receiptModal); });
     });
     receiptModal.querySelectorAll('[data-kq-trigger-print]').forEach(function (btn) {
       btn.addEventListener('click', function () { window.print(); });
     });
     receiptModal.addEventListener('click', function (e) {
-      if (e.target === receiptModal) receiptModal.hidden = true;
+      if (e.target === receiptModal) closeAccessibleModal(receiptModal);
     });
   }
 
@@ -840,12 +995,14 @@
 
     reqForm.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (reqForm.dataset.kqSubmitting === '1') return;
       const phoneInput = reqForm.querySelector('input[name="phone"]');
       const hpInput = reqForm.querySelector('input[name="_kq_hp"]');
       const tsInput = reqForm.querySelector('input[name="cf-turnstile-response"]');
       const phone = phoneInput ? phoneInput.value.trim() : '';
       if (!phone) return;
-      if (statusEl) statusEl.textContent = 'در حال ارسال کد تایید...';
+      setFormBusy(reqForm, true);
+      setStatus(statusEl, 'در حال ارسال کد تایید...', 'loading');
       try {
         const res = await apiPost('auth/otp-request', {
           phone: phone,
@@ -853,32 +1010,40 @@
           _kq_hp: hpInput ? hpInput.value : '',
           'cf-turnstile-response': tsInput ? tsInput.value : '',
         });
-        if (statusEl) statusEl.textContent = res.message || 'کد تایید ارسال شد.';
+        setStatus(statusEl, res.message || 'کد تایید ارسال شد.', 'success');
         const verPhone = verForm.querySelector('input[name="phone"]');
         if (verPhone) verPhone.value = phone;
         verForm.hidden = false;
         const codeInput = verForm.querySelector('input[name="code"]');
         if (codeInput) codeInput.focus();
       } catch (err) {
-        if (statusEl) statusEl.textContent = err.message || 'خطا در ارسال کد تایید.';
+        setStatus(statusEl, err.message || 'خطا در ارسال کد تایید.', 'error');
+      } finally {
+        setFormBusy(reqForm, false);
       }
     });
 
     verForm.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (verForm.dataset.kqSubmitting === '1') return;
       const verPhone = verForm.querySelector('input[name="phone"]');
       const codeInput = verForm.querySelector('input[name="code"]');
       const phone = verPhone ? verPhone.value.trim() : '';
       const code = codeInput ? codeInput.value.trim() : '';
       if (!phone || !code) return;
-      if (statusEl) statusEl.textContent = 'در حال بررسی کد...';
+      setFormBusy(verForm, true);
+      setStatus(statusEl, 'در حال بررسی کد...', 'loading');
+      let redirected = false;
       try {
         const otpRedirect = box.getAttribute('data-otp-redirect') || '';
         const res = await apiPost('auth/otp-verify', { phone: phone, code: code, redirect_to: otpRedirect });
-        if (statusEl) statusEl.textContent = res.message || 'ورود موفق! در حال انتقال...';
+        setStatus(statusEl, res.message || 'ورود موفق! در حال انتقال...', 'success');
+        redirected = true;
         window.location.href = (res && res.redirect) ? res.redirect : window.location.href;
       } catch (err) {
-        if (statusEl) statusEl.textContent = err.message || 'کد واردشده نامعتبر است.';
+        setStatus(statusEl, err.message || 'کد واردشده نامعتبر است.', 'error');
+      } finally {
+        if (!redirected) setFormBusy(verForm, false);
       }
     });
   });
@@ -905,20 +1070,23 @@
   document.querySelectorAll('[data-kq-register-form]').forEach(function (form) {
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (form.dataset.kqSubmitting === '1') return;
       const statusEl = form.querySelector('[data-kq-form-status]');
-      const submitBtn = form.querySelector('button[type="submit"]');
       const fd = new FormData(form);
       const payload = {};
       fd.forEach(function (val, key) { payload[key] = val; });
-      if (submitBtn) submitBtn.disabled = true;
-      if (statusEl) statusEl.textContent = 'در حال ایجاد حساب کاربری...';
+      setFormBusy(form, true);
+      setStatus(statusEl, 'در حال ایجاد حساب کاربری...', 'loading');
+      let redirected = false;
       try {
         const res = await apiPost('auth/register', payload);
-        if (statusEl) statusEl.textContent = res.message || 'حساب کاربری ایجاد شد.';
+        setStatus(statusEl, res.message || 'حساب کاربری ایجاد شد.', 'success');
+        redirected = true;
         window.location.href = (res && res.redirect) ? res.redirect : window.location.href;
       } catch (err) {
-        if (statusEl) statusEl.textContent = err.message || 'خطا در ثبت‌نام. لطفاً اطلاعات را بررسی کنید.';
-        if (submitBtn) submitBtn.disabled = false;
+        setStatus(statusEl, err.message || 'خطا در ثبت‌نام. لطفاً اطلاعات را بررسی کنید.', 'error');
+      } finally {
+        if (!redirected) setFormBusy(form, false);
       }
     });
   });
@@ -932,13 +1100,15 @@
 
     sendForm.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (sendForm.dataset.kqSubmitting === '1') return;
       const phoneInput = sendForm.querySelector('input[name="phone"]');
       const phone = phoneInput ? phoneInput.value.trim() : '';
       if (!phone) return;
-      if (statusEl) statusEl.textContent = smsReady ? 'در حال ارسال کد تایید...' : 'در حال ذخیره شماره...';
+      setFormBusy(sendForm, true);
+      setStatus(statusEl, smsReady ? 'در حال ارسال کد تایید...' : 'در حال ذخیره شماره...', 'loading');
       try {
         const res = await apiPost('account/mobile-verify', { action: smsReady ? 'send' : 'save', phone: phone });
-        if (statusEl) statusEl.textContent = res.message || 'انجام شد.';
+        setStatus(statusEl, res.message || 'انجام شد.', 'success');
         if (res && res.needs_otp && confirmForm) {
           const cfPhone = confirmForm.querySelector('input[name="phone"]');
           if (cfPhone) cfPhone.value = phone;
@@ -947,26 +1117,32 @@
           if (codeEl) codeEl.focus();
         }
       } catch (err) {
-        if (statusEl) statusEl.textContent = err.message || 'خطا در ثبت شماره موبایل.';
+        setStatus(statusEl, err.message || 'خطا در ثبت شماره موبایل.', 'error');
+      } finally {
+        setFormBusy(sendForm, false);
       }
     });
 
     if (confirmForm) {
       confirmForm.addEventListener('submit', async function (e) {
         e.preventDefault();
+        if (confirmForm.dataset.kqSubmitting === '1') return;
         const cfPhone = confirmForm.querySelector('input[name="phone"]');
         const codeEl = confirmForm.querySelector('input[name="code"]');
         const phone = cfPhone ? cfPhone.value.trim() : '';
         const code = codeEl ? codeEl.value.trim() : '';
         if (!phone || !code) return;
-        if (statusEl) statusEl.textContent = 'در حال بررسی کد تایید...';
+        setFormBusy(confirmForm, true);
+        setStatus(statusEl, 'در حال بررسی کد تایید...', 'loading');
         try {
           const res = await apiPost('account/mobile-verify', { action: 'confirm', phone: phone, code: code });
-          if (statusEl) statusEl.textContent = res.message || 'شماره موبایل تایید و ثبت شد.';
+          setStatus(statusEl, res.message || 'شماره موبایل تایید و ثبت شد.', 'success');
           confirmForm.hidden = true;
           confirmForm.reset();
         } catch (err) {
-          if (statusEl) statusEl.textContent = err.message || 'کد تایید نامعتبر است.';
+          setStatus(statusEl, err.message || 'کد تایید نامعتبر است.', 'error');
+        } finally {
+          setFormBusy(confirmForm, false);
         }
       });
     }
@@ -981,26 +1157,27 @@
         const src = btn.getAttribute('data-kq-lightbox');
         if (src) {
           lbImg.src = src;
-          lbModal.hidden = false;
+          openAccessibleModal(lbModal, btn);
         }
       });
     });
     document.querySelectorAll('[data-kq-close-lightbox]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        lbModal.hidden = true;
+        closeAccessibleModal(lbModal);
       });
     });
     lbModal.addEventListener('click', function (e) {
-      if (e.target === lbModal) lbModal.hidden = true;
+      if (e.target === lbModal) closeAccessibleModal(lbModal);
     });
   }
 
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
-    if (reportModal && !reportModal.hidden) reportModal.hidden = true;
-    if (claimModal && !claimModal.hidden) claimModal.hidden = true;
-    if (lbModal && !lbModal.hidden) lbModal.hidden = true;
-    if (receiptModal && !receiptModal.hidden) receiptModal.hidden = true;
+    if (drawer && !drawer.hidden) setDrawerOpen(false, true);
+    if (reportModal && !reportModal.hidden) closeAccessibleModal(reportModal);
+    if (claimModal && !claimModal.hidden) closeAccessibleModal(claimModal);
+    if (lbModal && !lbModal.hidden) closeAccessibleModal(lbModal);
+    if (receiptModal && !receiptModal.hidden) closeAccessibleModal(receiptModal);
   });
 
   // 10. Share / Copy Link Button on Single Place Page.

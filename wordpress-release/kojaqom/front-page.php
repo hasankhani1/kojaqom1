@@ -1,6 +1,6 @@
 <?php
 /**
- * Dynamic 10-Section Homepage for KojaQom Theme (v1.2.0 — 100% editable from System Management).
+ * Dynamic 10-Section Homepage for KojaQom Theme (v2.8.0 — 100% editable from System Management).
  *
  * @package KojaQom
  */
@@ -82,7 +82,8 @@ foreach ( $sections as $sec ) :
 					<a class="kq-cat-card" href="<?php echo esc_url( get_term_link( $c ) ); ?>">
 						<strong><?php echo esc_html( $c->name ); ?></strong>
 						<p class="kq-muted"><?php echo esc_html( wp_trim_words( (string) $c->description, 14 ) ); ?></p>
-						<span class="kq-badge"><?php echo esc_html( number_format_i18n( (int) $c->count ) . ' ' . $cnt_suffix ); ?></span>
+						<?php $c_vis_cnt = function_exists( 'kojaqom_count_visible_places_in_term' ) ? kojaqom_count_visible_places_in_term( (int) $c->term_id, 'place_category' ) : (int) $c->count; ?>
+						<span class="kq-badge"><?php echo esc_html( number_format_i18n( $c_vis_cnt ) . ' ' . $cnt_suffix ); ?></span>
 					</a>
 				<?php endforeach; ?>
 			</div>
@@ -185,6 +186,9 @@ foreach ( $sections as $sec ) :
 						$c_badge   = trim( (string) get_post_meta( $cid, '_kojaqom_collection_badge', true ) );
 						$c_ids_raw = (string) get_post_meta( $cid, '_kojaqom_collection_place_ids', true );
 						$c_ids     = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $c_ids_raw ) ) ) ) );
+						if ( ! empty( $c_ids ) && ! empty( $hidden_place_ids ) ) {
+							$c_ids = array_values( array_diff( $c_ids, $hidden_place_ids ) );
+						}
 						$c_cnt_fa  = function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) count( $c_ids ) ) : (string) count( $c_ids );
 						?>
 						<article class="kq-card kq-place-card kq-collection-card">
@@ -431,7 +435,8 @@ foreach ( $sections as $sec ) :
 				<?php foreach ( array_slice( $hoods, 0, $limit ) as $h ) : ?>
 					<a class="kq-hood-card" href="<?php echo esc_url( get_term_link( $h ) ); ?>">
 						<strong><?php echo esc_html( $h->name ); ?></strong>
-						<span><?php echo esc_html( number_format_i18n( (int) $h->count ) . ' ' . $cnt_suffix ); ?></span>
+						<?php $h_vis_cnt = function_exists( 'kojaqom_count_visible_places_in_term' ) ? kojaqom_count_visible_places_in_term( (int) $h->term_id, 'place_neighborhood' ) : (int) $h->count; ?>
+						<span><?php echo esc_html( number_format_i18n( $h_vis_cnt ) . ' ' . $cnt_suffix ); ?></span>
 					</a>
 				<?php endforeach; ?>
 			</div>

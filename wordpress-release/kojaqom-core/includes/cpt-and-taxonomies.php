@@ -169,14 +169,15 @@ add_action(
 			return;
 		}
 
-		// Hide blocked, display-page-blocked, and temporarily hidden businesses from all public archives, search, homepage grids, and listings.
+		// Hide blocked, display-page-blocked, and temporarily hidden businesses from all public archives, search, RSS feeds, homepage grids, and listings.
 		if ( ! $query->is_singular( 'kojaqom_place' ) && function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
 			$pt           = $query->get( 'post_type' );
 			$is_place_qry = ( 'kojaqom_place' === $pt )
 				|| ( is_array( $pt ) && in_array( 'kojaqom_place', $pt, true ) )
 				|| $query->is_post_type_archive( 'kojaqom_place' )
 				|| $query->is_tax( array( 'place_category', 'place_neighborhood', 'place_amenity' ) )
-				|| $query->is_search();
+				|| $query->is_search()
+				|| $query->is_feed();
 			if ( $is_place_qry ) {
 				$blocked_ids = kojaqom_get_hidden_or_blocked_place_ids();
 				if ( ! empty( $blocked_ids ) ) {
@@ -675,3 +676,103 @@ add_action(
 		}
 	}
 );
+
+/**
+ * Prevent blocked, display-blocked, and temporarily hidden places from leaking via WordPress native `/wp/v2/kojaqom_place`.
+ */
+add_filter(
+	'rest_kojaqom_place_query',
+	static function ( array $args ): array {
+		if ( current_user_can( 'kojaqom_manage_owners' ) || current_user_can( 'edit_others_posts' ) ) {
+			return $args;
+		}
+		if ( function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
+			$hidden = kojaqom_get_hidden_or_blocked_place_ids();
+			if ( ! empty( $hidden ) ) {
+				$existing             = isset( $args['post__not_in'] ) && is_array( $args['post__not_in'] ) ? array_map( 'intval', $args['post__not_in'] ) : array();
+				$args['post__not_in'] = array_values( array_unique( array_merge( $existing, $hidden ) ) );
+			}
+		}
+		return $args;
+	},
+	20
+);
+
+add_filter(
+	'rest_prepare_kojaqom_place',
+	static function ( $response, $post ) {
+		if ( ! is_object( $post ) || empty( $post->ID ) ) {
+			return $response;
+		}
+		if ( current_user_can( 'kojaqom_manage_owners' ) || current_user_can( 'edit_others_posts' ) ) {
+			return $response;
+		}
+		if ( function_exists( 'kojaqom_is_place_publicly_unavailable' ) && kojaqom_is_place_publicly_unavailable( (int) $post->ID ) ) {
+			return new WP_Error( 'kojaqom_place_unavailable', 'صفحه این کسب‌وکار در حال حاضر در دسترس عمومی نیست.', array( 'status' => 404 ) );
+		}
+		return $response;
+	},
+	20,
+	2
+);
+
+/**
+ * Block unauthenticated username enumeration via WordPress native `/wp/v2/users` endpoints.
+ */
+add_filter(
+	'rest_endpoints',
+	static function ( array $endpoints ): array {
+		if ( current_user_can( 'list_users' ) ) {
+			return $endpoints;
+		}
+		unset( $endpoints['/wp/v2/users'], $endpoints['/wp/v2/users/(?P<id>[\d]+)'] );
+		return $endpoints;
+	},
+	20
+);
+
+/**
+ * Disable XML-RPC (`xmlrpc.php`) to prevent multicall password brute-force amplification on cPanel hosts.
+ */
+add_filter( 'xmlrpc_enabled', '__return_false', 99 );
+
+/**
+ * Keep `kojaqom_place_geo` clean when a place is trashed, deleted, or restored.
+ */
+add_action(
+	'wp_trash_post',
+	static function ( int $post_id ): void {
+		if ( 'kojaqom_place' !== get_post_type( $post_id ) ) {
+			return;
+		}
+		global $wpdb;
+		if ( isset( $wpdb ) && function_exists( 'kojaqom_get_tables' ) ) {
+			$t = kojaqom_get_tables();
+			$wpdb->delete( $t['place_geo'], array( 'place_id' => $post_id ), array( '%d' ) );
+		}
+	}
+);
+
+add_action(
+	'before_delete_post',
+	static function ( int $post_id ): void {
+		if ( 'kojaqom_place' !== get_post_type( $post_id ) ) {
+			return;
+		}
+		global $wpdb;
+		if ( isset( $wpdb ) && function_exists( 'kojaqom_get_tables' ) ) {
+			$t = kojaqom_get_tables();
+			$wpdb->delete( $t['place_geo'], array( 'place_id' => $post_id ), array( '%d' ) );
+		}
+	}
+);
+
+add_action(
+	'untrash_post',
+	static function ( int $post_id ): void {
+		if ( 'kojaqom_place' === get_post_type( $post_id ) && function_exists( 'kojaqom_sync_place_geo_row' ) ) {
+			kojaqom_sync_place_geo_row( $post_id );
+		}
+	}
+);
+

@@ -2387,14 +2387,16 @@ function kojaqom_rest_auth_otp_verify( WP_REST_Request $request ): WP_REST_Respo
 		? wp_validate_redirect( esc_url_raw( $raw_redirect ), $default_redirect )
 		: $default_redirect;
 
-	return new WP_REST_Response(
-		array(
-			'ok'       => true,
-			'message'  => 'ورود با موفقیت انجام شد. در حال انتقال...',
-			'redirect' => $redirect,
-		),
-		200
+	$payload = array(
+		'ok'       => true,
+		'message'  => 'ورود با موفقیت انجام شد. در حال انتقال...',
+		'redirect' => $redirect,
 	);
+	if ( ! empty( $request->get_param( 'issue_jwt' ) ) && function_exists( 'kojaqom_jwt_is_enabled' ) && kojaqom_jwt_is_enabled() && function_exists( 'kojaqom_jwt_issue_token_pair' ) && $wp_user instanceof WP_User ) {
+		$payload['jwt'] = kojaqom_jwt_issue_token_pair( $wp_user );
+	}
+
+	return new WP_REST_Response( $payload, 200 );
 }
 
 /**
@@ -2936,15 +2938,17 @@ function kojaqom_rest_auth_register( WP_REST_Request $request ): WP_REST_Respons
 		? wp_validate_redirect( esc_url_raw( $raw_redirect ), $default_redirect )
 		: $default_redirect;
 
-	return new WP_REST_Response(
-		array(
-			'ok'       => true,
-			'user_id'  => $uid,
-			'message'  => 'حساب کاربری شما با موفقیت ایجاد شد. در حال ورود...',
-			'redirect' => $redirect,
-		),
-		201
+	$payload = array(
+		'ok'       => true,
+		'user_id'  => $uid,
+		'message'  => 'حساب کاربری شما با موفقیت ایجاد شد. در حال ورود...',
+		'redirect' => $redirect,
 	);
+	if ( ! empty( $request->get_param( 'issue_jwt' ) ) && function_exists( 'kojaqom_jwt_is_enabled' ) && kojaqom_jwt_is_enabled() && function_exists( 'kojaqom_jwt_issue_token_pair' ) && $wp_user instanceof WP_User ) {
+		$payload['jwt'] = kojaqom_jwt_issue_token_pair( $wp_user );
+	}
+
+	return new WP_REST_Response( $payload, 201 );
 }
 
 /**

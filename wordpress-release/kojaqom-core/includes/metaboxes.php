@@ -1,6 +1,6 @@
 <?php
 /**
- * Metaboxes for `kojaqom_place` and `kojaqom_event` (v2.0.0):
+ * Metaboxes for `kojaqom_place` and `kojaqom_event` (v2.8.0):
  * - Automatic Geo-Index synchronization (`kojaqom_place_geo`)
  * - Visual 7-day Working Hours table (شنبه تا جمعه)
  * - WordPress Media Multi-Image Gallery Picker (`_kojaqom_gallery_ids`)

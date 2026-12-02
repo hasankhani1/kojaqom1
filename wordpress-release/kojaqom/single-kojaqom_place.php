@@ -435,8 +435,10 @@ while ( have_posts() ) :
 				<?php if ( ! $is_online ) : ?>
 					<div class="kq-card">
 						<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_heading', 'مکان‌های نزدیک به این نقطه' ) ); ?></h3>
-						<ul class="kq-simple-list" id="kq-nearby-list" data-nearby-for="<?php echo esc_attr( (string) $pid ); ?>">
-							<li class="kq-muted"><?php echo esc_html( kojaqom_ui( 'place_detail', 'nearby_loading', 'در حال محاسبه مکان‌های مجاور...' ) ); ?></li>
+						<ul class="kq-simple-list" id="kq-nearby-list" data-nearby-for="<?php echo esc_attr( (string) $pid ); ?>" aria-busy="true">
+							<li aria-hidden="true"><span class="kq-skeleton kq-skeleton-line" style="width:76%;"></span></li>
+							<li aria-hidden="true"><span class="kq-skeleton kq-skeleton-line" style="width:62%;"></span></li>
+							<li aria-hidden="true"><span class="kq-skeleton kq-skeleton-line" style="width:70%;"></span></li>
 						</ul>
 					</div>
 				<?php endif; ?>
@@ -444,15 +446,15 @@ while ( have_posts() ) :
 		</div>
 
 		<!-- Error Report Modal -->
-		<div class="kq-modal" id="kq-report-modal" hidden>
+		<div class="kq-modal" id="kq-report-modal" role="dialog" aria-modal="true" aria-labelledby="kq-report-modal-title" hidden>
 			<div class="kq-modal-box">
-				<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_modal_title', 'گزارش خطا یا پیشنهاد اصلاح اطلاعات' ) ); ?></h3>
+				<h3 id="kq-report-modal-title"><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_modal_title', 'گزارش خطا یا پیشنهاد اصلاح اطلاعات' ) ); ?></h3>
 				<form data-kq-report-form>
 					<input type="text" name="_kq_hp" class="kq-hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
 					<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $pid ); ?>" />
 					<div class="kq-field">
-						<label>موضوع خطا</label>
-						<select name="reason" class="kq-select">
+						<label for="kq-report-reason">موضوع خطا</label>
+						<select id="kq-report-reason" name="reason" class="kq-select">
 							<option value="تغییر شماره تماس یا آدرس">تغییر شماره تماس یا آدرس</option>
 							<option value="تغییر ساعات کاری">تغییر ساعات کاری</option>
 							<option value="مکان تعطیل شده است">مکان تعطیل شده است</option>
@@ -460,54 +462,54 @@ while ( have_posts() ) :
 						</select>
 					</div>
 					<div class="kq-field">
-						<label>توضیحات اصلاحی</label>
-						<textarea name="details" rows="3" class="kq-input" required></textarea>
+						<label for="kq-report-details">توضیحات اصلاحی</label>
+						<textarea id="kq-report-details" name="details" rows="3" class="kq-input" required></textarea>
 					</div>
 					<?php if ( function_exists( 'kojaqom_render_turnstile_widget' ) ) { kojaqom_render_turnstile_widget(); } ?>
 					<div class="kq-action-row">
 						<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_submit_btn', 'ارسال گزارش' ) ); ?></button>
 						<button type="button" class="kq-btn kq-btn-outline" data-kq-close-report><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_close_btn', 'بستن' ) ); ?></button>
 					</div>
-					<div class="kq-form-status" data-kq-form-status></div>
+					<div class="kq-form-status" data-kq-form-status role="status" aria-live="polite"></div>
 				</form>
 			</div>
 		</div>
 		<?php if ( 0 === $owner_id ) : ?>
 			<!-- Claim Business Ownership Modal -->
-			<div class="kq-modal" id="kq-claim-modal" hidden>
+			<div class="kq-modal" id="kq-claim-modal" role="dialog" aria-modal="true" aria-labelledby="kq-claim-modal-title" hidden>
 				<div class="kq-modal-box">
-					<h3><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_modal_title', 'درخواست احراز و ثبت مالکیت کسب‌وکار' ) ); ?></h3>
+					<h3 id="kq-claim-modal-title"><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_modal_title', 'درخواست احراز و ثبت مالکیت کسب‌وکار' ) ); ?></h3>
 					<p class="kq-muted"><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_modal_desc', 'اگر مالک یا مدیر این مجموعه هستید، مشخصات خود را ثبت کنید تا پس از احراز هویت، پنل مدیریت اختصاصی برای شما فعال شود.' ) ); ?></p>
 					<form data-kq-claim-form>
 						<input type="text" name="_kq_hp" class="kq-hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
 						<input type="hidden" name="place_id" value="<?php echo esc_attr( (string) $pid ); ?>" />
 						<div class="kq-field">
-							<label>نام و نام خانوادگی مالک / مدیر *</label>
-							<input type="text" name="owner_name" class="kq-input" required />
+							<label for="kq-claim-owner-name">نام و نام خانوادگی مالک / مدیر *</label>
+							<input id="kq-claim-owner-name" type="text" name="owner_name" class="kq-input" required />
 						</div>
 						<div class="kq-field">
-							<label>شماره تماس جهت احراز هویت *</label>
-							<input type="tel" name="phone" dir="ltr" class="kq-input" placeholder="0912xxxxxxx" required />
+							<label for="kq-claim-phone">شماره تماس جهت احراز هویت *</label>
+							<input id="kq-claim-phone" type="tel" name="phone" dir="ltr" class="kq-input" placeholder="0912xxxxxxx" required />
 						</div>
 						<div class="kq-field">
-							<label>توضیحات یا شماره جواز / لینک رسمی (اختیاری)</label>
-							<textarea name="notes" rows="3" class="kq-input"></textarea>
+							<label for="kq-claim-notes">توضیحات یا شماره جواز / لینک رسمی (اختیاری)</label>
+							<textarea id="kq-claim-notes" name="notes" rows="3" class="kq-input"></textarea>
 						</div>
 						<?php if ( function_exists( 'kojaqom_render_turnstile_widget' ) ) { kojaqom_render_turnstile_widget(); } ?>
 						<div class="kq-action-row">
 							<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( kojaqom_ui( 'place_detail', 'claim_submit_btn', 'ارسال درخواست مالکیت' ) ); ?></button>
 							<button type="button" class="kq-btn kq-btn-outline" data-kq-close-claim><?php echo esc_html( kojaqom_ui( 'place_detail', 'report_close_btn', 'بستن' ) ); ?></button>
 						</div>
-						<div class="kq-form-status" data-kq-form-status></div>
+						<div class="kq-form-status" data-kq-form-status role="status" aria-live="polite"></div>
 					</form>
 				</div>
 			</div>
 		<?php endif; ?>
 		<!-- Lightbox Modal for Place Gallery -->
-		<div class="kq-modal" id="kq-lightbox-modal" hidden>
+		<div class="kq-modal" id="kq-lightbox-modal" role="dialog" aria-modal="true" aria-label="نمایش بزرگ تصویر مکان" hidden>
 			<div class="kq-lightbox-box">
-				<button type="button" class="kq-btn kq-btn-outline kq-lightbox-close" data-kq-close-lightbox>بستن ×</button>
-				<img id="kq-lightbox-img" src="" alt="" />
+				<button type="button" class="kq-btn kq-btn-outline kq-lightbox-close" data-kq-close-lightbox aria-label="بستن گالری">بستن ×</button>
+				<img id="kq-lightbox-img" src="" alt="<?php the_title_attribute(); ?>" />
 			</div>
 		</div>
 	</article>

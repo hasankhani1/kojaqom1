@@ -1,5 +1,5 @@
 /**
- * KojaQom Dual-Engine Interactive Map Runtime v2.5.0:
+ * KojaQom Dual-Engine Interactive Map Runtime v2.8.0:
  * - Engine 1: Bundled Leaflet + MarkerCluster (supports Online OSM, Self-Hosted Offline Local, Hybrid Fallback, Custom XYZ)
  * - Engine 2: KojaQom Native Offline Tile Engine (`native_offline` — 100% independent of Leaflet!)
  *   - Web Mercator (EPSG:3857) XYZ tiles so every saved WGS84 (lat/lng) pin remains 100% accurate across engine switches & map updates

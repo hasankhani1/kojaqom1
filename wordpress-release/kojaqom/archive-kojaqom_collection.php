@@ -38,6 +38,9 @@ if ( ! in_array( $current_scope, array( 'physical', 'online', 'mixed' ), true ) 
 				$c_badge   = trim( (string) get_post_meta( $cid, '_kojaqom_collection_badge', true ) );
 				$c_ids_raw = (string) get_post_meta( $cid, '_kojaqom_collection_place_ids', true );
 				$c_ids     = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', $c_ids_raw ) ) ) ) );
+				if ( ! empty( $c_ids ) && function_exists( 'kojaqom_get_hidden_or_blocked_place_ids' ) ) {
+					$c_ids = array_values( array_diff( $c_ids, kojaqom_get_hidden_or_blocked_place_ids() ) );
+				}
 				$c_cnt     = count( $c_ids );
 				$c_cnt_fa  = function_exists( 'kojaqom_fa_digits' ) ? kojaqom_fa_digits( (string) $c_cnt ) : (string) $c_cnt;
 				$scope_lbl = function_exists( 'kojaqom_label' ) ? kojaqom_label( 'collection_scope', $c_scope ) : '';

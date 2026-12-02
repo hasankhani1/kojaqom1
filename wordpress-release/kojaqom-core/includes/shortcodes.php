@@ -108,7 +108,7 @@ function kojaqom_render_sms_otp_box( string $context = 'portal', string $redirec
 			<input type="text" name="code" dir="ltr" inputmode="numeric" maxlength="6" class="kq-input" required placeholder="کد ۶ رقمی پیامک‌شده" />
 			<button type="submit" class="kq-btn kq-btn-primary">تایید و ورود</button>
 		</form>
-		<div class="kq-form-status" data-kq-otp-status style="margin-top:0.45rem;"></div>
+		<div class="kq-form-status" role="status" aria-live="polite" data-kq-otp-status style="margin-top:0.45rem;"></div>
 	</div>
 	<?php
 }
@@ -164,7 +164,7 @@ function kojaqom_render_citizen_auth_tabs( string $redirect_url, string $login_b
 				<div class="kq-field-full"><?php kojaqom_render_turnstile_widget(); ?></div>
 				<div class="kq-field-full">
 					<button type="submit" class="kq-btn kq-btn-primary" style="width:100%;">ساخت حساب کاربری و ورود</button>
-					<div class="kq-form-status" data-kq-form-status style="margin-top:0.5rem;"></div>
+					<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status style="margin-top:0.5rem;"></div>
 				</div>
 			</form>
 		</div>
@@ -587,7 +587,7 @@ function kojaqom_shortcode_submit_place(): string {
 			<div class="kq-field kq-field-full">
 				<?php kojaqom_render_turnstile_widget(); ?>
 				<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( (string) $pf['submit_btn_label'] ); ?></button>
-				<div class="kq-form-status" data-kq-form-status></div>
+				<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></div>
 			</div>
 		</form>
 	</div>
@@ -666,7 +666,7 @@ function kojaqom_shortcode_business_portal(): string {
 
 		ob_start();
 		?>
-		<div class="kq-portal kq-portal-locked" data-kq-portal>
+		<div class="kq-portal kq-portal-locked">
 			<header class="kq-portal-header kq-card kq-locked-header">
 				<div>
 					<div style="display:flex;flex-wrap:wrap;gap:0.45rem;align-items:center;">
@@ -723,7 +723,7 @@ function kojaqom_shortcode_business_portal(): string {
 					<textarea name="body" rows="4" class="kq-input kq-field-full" required placeholder="توضیحات، اصلاحات انجام‌شده یا درخواست خود را جهت بررسی تیم مدیریت بنویسید..."></textarea>
 					<div class="kq-field-full" style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
 						<button type="submit" class="kq-btn kq-btn-primary">ارسال تیکت به مدیریت</button>
-						<span class="kq-form-status" data-kq-form-status></span>
+						<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 					</div>
 				</form>
 
@@ -752,7 +752,7 @@ function kojaqom_shortcode_business_portal(): string {
 										<form class="kq-inline-reply" data-kq-portal-ticket-reply="<?php echo esc_attr( (string) $tk->id ); ?>">
 											<input type="text" name="body" class="kq-input" required placeholder="ارسال پاسخ جدید در این تیکت..." />
 											<button type="submit" class="kq-btn kq-btn-primary">ارسال</button>
-											<span class="kq-form-status" data-kq-form-status></span>
+											<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 										</form>
 									<?php endif; ?>
 								</div>
@@ -968,7 +968,7 @@ function kojaqom_shortcode_business_portal(): string {
 
 	ob_start();
 	?>
-	<div class="kq-portal" data-kq-portal>
+	<div class="kq-portal">
 		<?php if ( '1' === $paid_flag ) : ?>
 			<div class="kq-alert kq-alert-success">
 				پرداخت شما با موفقیت تایید شد و پکیج تبلیغاتی کسب‌وکار شما بر اساس مدت و دسترسی‌های پلن انتخابی فعال گردید.
@@ -1022,6 +1022,25 @@ function kojaqom_shortcode_business_portal(): string {
 			<a class="kq-btn kq-btn-outline" href="<?php echo esc_url( wp_logout_url( home_url( '/' ) ) ); ?>"><?php echo esc_html( (string) $pf['portal_logout_btn'] ); ?></a>
 		</header>
 
+		<nav class="kq-portal-nav" aria-label="دسترسی سریع بخش‌های پنل کسب‌وکار">
+			<?php if ( ! empty( $all_places ) ) : ?>
+				<a href="#kq-portal-views">آمار بازدید</a>
+				<a href="#kq-upgrade-box">ارتقای پلن</a>
+			<?php endif; ?>
+			<a href="#kq-portal-places"><?php echo esc_html( $is_online_only ? 'کسب‌وکارهای آنلاین' : 'مکان‌ها و شعب' ); ?></a>
+			<a href="#kq-portal-ticket-box">تیکت پشتیبانی</a>
+			<?php if ( ! empty( $all_places ) ) : ?>
+				<a href="#kq-portal-offers">تخفیف‌ها</a>
+			<?php endif; ?>
+			<a href="#kq-portal-reviews">دیدگاه مشتریان</a>
+			<?php if ( ! empty( $campaigns ) ) : ?>
+				<a href="#kq-portal-campaigns">کمپین‌ها</a>
+			<?php endif; ?>
+			<?php if ( ! empty( $payments ) ) : ?>
+				<a href="#kq-portal-payments">فاکتورها و پرداخت‌ها</a>
+			<?php endif; ?>
+		</nav>
+
 		<div class="kq-kpi-grid <?php echo $is_online_only ? 'kq-kpi-grid-3' : ''; ?>">
 			<div class="kq-kpi-card"><span><?php echo esc_html( $is_online_only ? 'بازدید کل واقعی صفحه کسب‌وکار' : (string) $pf['portal_kpi_views'] ); ?></span><strong><?php echo esc_html( number_format_i18n( (int) $stats->views ) ); ?></strong></div>
 			<div class="kq-kpi-card"><span><?php echo esc_html( (string) $pf['portal_kpi_phones'] ); ?></span><strong><?php echo esc_html( number_format_i18n( (int) $stats->phones ) ); ?></strong></div>
@@ -1039,7 +1058,7 @@ function kojaqom_shortcode_business_portal(): string {
 			}
 			$per_place_stats = (array) ( $views_analytics['per_place'] ?? array() );
 			?>
-			<section class="kq-card kq-views-panel" style="margin-bottom:1.25rem;">
+			<section id="kq-portal-views" class="kq-card kq-views-panel kq-portal-section" style="margin-bottom:1.25rem;">
 				<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.85rem;">
 					<div>
 						<h3 style="margin:0 0 0.2rem;">آمار بازدید واقعی صفحات کسب‌وکار شما</h3>
@@ -1126,7 +1145,7 @@ function kojaqom_shortcode_business_portal(): string {
 				? $format_tier_btn( 'online_vip', '★ ارتقا به VIP آنلاین', $online_vip_price )
 				: $format_tier_btn( 'physical_vip', '★ ارتقا به VIP + پین طلایی نقشه', $vip_price );
 			?>
-			<div id="kq-upgrade-box" class="kq-card kq-upgrade-box" style="margin-bottom:1.25rem;" data-kq-checkout-box data-gw-label="<?php echo esc_attr( $gw_label_text ); ?>">
+			<div id="kq-upgrade-box" class="kq-card kq-upgrade-box kq-portal-section" style="margin-bottom:1.25rem;" data-kq-checkout-box data-gw-label="<?php echo esc_attr( $gw_label_text ); ?>">
 				<div class="kq-upgrade-head">
 					<div>
 						<h3 style="margin:0 0 0.25rem;" data-kq-upgrade-title><?php echo esc_html( $init_up_title ); ?></h3>
@@ -1134,19 +1153,37 @@ function kojaqom_shortcode_business_portal(): string {
 					</div>
 					<div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
 						<select id="kq-checkout-place-id" class="kq-select" style="max-width:260px;">
-							<?php foreach ( $all_places as $pl ) :
-								$opt_online   = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( (int) $pl->ID );
-								$opt_feat_lbl = $opt_online
+							<?php
+							$today_chk_str = function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+							$today_chk_ts  = strtotime( $today_chk_str . ' 00:00:00' );
+							foreach ( $all_places as $pl ) :
+								$opt_online    = function_exists( 'kojaqom_is_online_place' ) && kojaqom_is_online_place( (int) $pl->ID );
+								$opt_feat_lbl  = $opt_online
 									? $format_tier_btn( 'online_featured', 'ارتقا به برگزیده آنلاین', $online_feat_price )
 									: $format_tier_btn( 'physical_featured', 'ارتقا به برگزیده', $feat_price );
-								$opt_vip_lbl  = $opt_online
+								$opt_vip_lbl   = $opt_online
 									? $format_tier_btn( 'online_vip', '★ ارتقا به VIP آنلاین', $online_vip_price )
 									: $format_tier_btn( 'physical_vip', '★ ارتقا به VIP + پین طلایی نقشه', $vip_price );
+								$opt_exp_raw   = trim( (string) get_post_meta( (int) $pl->ID, '_kojaqom_promotion_expires_at', true ) );
+								$opt_is_vip    = '1' === (string) get_post_meta( (int) $pl->ID, '_kojaqom_is_promoted', true );
+								$opt_is_feat   = '1' === (string) get_post_meta( (int) $pl->ID, '_kojaqom_is_featured', true );
+								$opt_plan      = 'free';
+								$opt_days_left = 0;
+								$opt_exp_fa    = '';
+								if ( '' !== $opt_exp_raw && $opt_exp_raw >= $today_chk_str && ( $opt_is_vip || $opt_is_feat ) ) {
+									$opt_plan      = $opt_is_vip ? 'vip' : 'featured';
+									$opt_exp_ts    = strtotime( $opt_exp_raw . ' 23:59:59' );
+									$opt_days_left = ( false !== $opt_exp_ts && false !== $today_chk_ts ) ? max( 0, (int) floor( ( $opt_exp_ts - $today_chk_ts ) / DAY_IN_SECONDS ) ) : 0;
+									$opt_exp_fa    = function_exists( 'kojaqom_jdate' ) ? kojaqom_jdate( $opt_exp_raw, false, true ) : $opt_exp_raw;
+								}
 								?>
 								<option value="<?php echo esc_attr( (string) $pl->ID ); ?>"
 									data-place-type="<?php echo $opt_online ? 'online_business' : 'physical'; ?>"
 									data-feat-label="<?php echo esc_attr( $opt_feat_lbl ); ?>"
-									data-vip-label="<?php echo esc_attr( $opt_vip_lbl ); ?>">
+									data-vip-label="<?php echo esc_attr( $opt_vip_lbl ); ?>"
+									data-active-plan="<?php echo esc_attr( $opt_plan ); ?>"
+									data-plan-exp="<?php echo esc_attr( $opt_exp_fa ); ?>"
+									data-days-left="<?php echo esc_attr( (string) $opt_days_left ); ?>">
 									<?php echo esc_html( get_the_title( $pl ) . ( $opt_online ? ' (آنلاین)' : '' ) ); ?>
 								</option>
 							<?php endforeach; ?>
@@ -1164,10 +1201,11 @@ function kojaqom_shortcode_business_portal(): string {
 						<?php endif; ?>
 					</div>
 				</div>
+				<p class="kq-muted" data-kq-checkout-plan-info style="margin:0.55rem 0 0;font-size:0.86rem;" hidden></p>
 				<div class="kq-upgrade-actions">
 					<button type="button" class="kq-btn kq-btn-outline" data-kq-checkout-plan="featured"><?php echo esc_html( $init_feat_lbl ); ?></button>
 					<button type="button" class="kq-btn kq-btn-amber" data-kq-checkout-plan="vip"><?php echo esc_html( $init_vip_lbl ); ?></button>
-					<span class="kq-form-status" data-kq-checkout-status></span>
+					<span class="kq-form-status" role="status" aria-live="polite" data-kq-checkout-status></span>
 				</div>
 			</div>
 		<?php else : ?>
@@ -1182,7 +1220,7 @@ function kojaqom_shortcode_business_portal(): string {
 		<?php endif; ?>
 
 		<div class="kq-portal-grid">
-			<div class="kq-card">
+			<div id="kq-portal-places" class="kq-card kq-portal-section">
 				<h3><?php echo esc_html( $is_online_only ? 'کسب‌وکارهای آنلاین متصل به حساب شما' : (string) $pf['portal_places_heading'] ); ?></h3>
 				<?php if ( empty( $places ) ) : ?>
 					<p class="kq-muted">مکانی به حساب شما متصل نیست.</p>
@@ -1335,7 +1373,7 @@ function kojaqom_shortcode_business_portal(): string {
 										</details>
 										<div class="kq-field-full">
 											<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( $pl_is_online ? 'ذخیره تغییرات کسب‌وکار آنلاین' : 'ذخیره تغییرات مکان' ); ?></button>
-											<span class="kq-form-status" data-kq-form-status></span>
+											<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 										</div>
 									</form>
 									<?php
@@ -1388,7 +1426,7 @@ function kojaqom_shortcode_business_portal(): string {
 											</select>
 											<input type="file" name="image" accept="image/jpeg,image/png,image/webp" class="kq-input" style="max-width:240px;" required />
 											<button type="submit" class="kq-btn kq-btn-outline">بارگذاری تصویر</button>
-											<span class="kq-form-status" data-kq-form-status></span>
+											<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 										</form>
 									</div>
 								</div>
@@ -1453,7 +1491,7 @@ function kojaqom_shortcode_business_portal(): string {
 								<span>تنظیم به عنوان شعبه اصلی / مرکزی</span>
 							</label>
 							<button type="submit" class="kq-btn kq-btn-primary">ثبت شعبه جدید</button>
-							<div class="kq-form-status" data-kq-form-status></div>
+							<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></div>
 						</form>
 					<?php endif; ?>
 
@@ -1481,7 +1519,7 @@ function kojaqom_shortcode_business_portal(): string {
 											<div class="kq-field-full" style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
 												<button type="submit" class="kq-btn kq-btn-primary">ذخیره تغییرات شعبه</button>
 												<button type="button" class="kq-btn kq-btn-outline" data-kq-delete-branch="<?php echo esc_attr( (string) $br->id ); ?>" style="color:#b91c1c;border-color:#fecaca;">حذف شعبه</button>
-												<span class="kq-form-status" data-kq-form-status></span>
+												<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 											</div>
 										</form>
 									</div>
@@ -1497,7 +1535,7 @@ function kojaqom_shortcode_business_portal(): string {
 				<?php endif; ?>
 			</div>
 
-			<div class="kq-card" id="kq-portal-ticket-box">
+			<div class="kq-card kq-portal-section" id="kq-portal-ticket-box">
 				<h3><?php echo esc_html( (string) $pf['portal_ticket_heading'] ); ?></h3>
 				<form class="kq-form-grid" data-kq-portal-ticket>
 					<input type="text" name="subject" class="kq-input kq-field-full" required placeholder="<?php echo esc_attr( $is_online_only ? 'موضوع تیکت (مثال: درخواست اتصال مقاله وبلاگ یا تغییر نام فروشگاه)' : 'موضوع تیکت (مثال: درخواست اتصال مقالات وبلاگ یا بروزرسانی ساعات کاری)' ); ?>" />
@@ -1531,7 +1569,7 @@ function kojaqom_shortcode_business_portal(): string {
 					</div>
 					<textarea name="body" rows="3" class="kq-input kq-field-full" required placeholder="شرح دقیق درخواست خود را بنویسید..."></textarea>
 					<button type="submit" class="kq-btn kq-btn-primary">ارسال تیکت</button>
-					<div class="kq-form-status" data-kq-form-status></div>
+					<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></div>
 				</form>
 
 				<?php if ( ! empty( $tickets ) ) : ?>
@@ -1559,7 +1597,7 @@ function kojaqom_shortcode_business_portal(): string {
 										<form class="kq-inline-reply" data-kq-portal-ticket-reply="<?php echo esc_attr( (string) $tk->id ); ?>">
 											<input type="text" name="body" class="kq-input" required placeholder="ارسال پاسخ جدید در این تیکت..." />
 											<button type="submit" class="kq-btn kq-btn-primary">ارسال</button>
-											<span class="kq-form-status" data-kq-form-status></span>
+											<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 										</form>
 									<?php endif; ?>
 								</div>
@@ -1578,7 +1616,7 @@ function kojaqom_shortcode_business_portal(): string {
 		</div>
 
 		<?php if ( ! empty( $all_places ) ) : ?>
-			<div class="kq-card" style="margin-top:1.5rem;">
+			<div id="kq-portal-offers" class="kq-card kq-portal-section" style="margin-top:1.5rem;">
 				<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
 					<div>
 						<h3 style="margin:0 0 0.2rem;">مدیریت تخفیف‌ها و کدهای تخفیف زمان‌دار</h3>
@@ -1615,7 +1653,7 @@ function kojaqom_shortcode_business_portal(): string {
 						<textarea name="description" rows="2" class="kq-input kq-field-full" placeholder="شرایط استفاده از تخفیف یا کد تخفیف (اختیاری)"></textarea>
 						<div class="kq-field-full" style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
 							<button type="submit" class="kq-btn kq-btn-primary">انتشار تخفیف زمان‌دار</button>
-							<span class="kq-form-status" data-kq-form-status></span>
+							<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 						</div>
 					</form>
 				<?php else : ?>
@@ -1674,7 +1712,7 @@ function kojaqom_shortcode_business_portal(): string {
 										<div class="kq-field-full" style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
 											<button type="submit" class="kq-btn kq-btn-primary">ذخیره تغییرات تخفیف</button>
 											<button type="button" class="kq-btn kq-btn-outline" data-kq-delete-offer="<?php echo esc_attr( (string) $off->id ); ?>" style="color:#b91c1c;border-color:#fecaca;">حذف تخفیف</button>
-											<span class="kq-form-status" data-kq-form-status></span>
+											<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 										</div>
 									</form>
 								</div>
@@ -1685,7 +1723,7 @@ function kojaqom_shortcode_business_portal(): string {
 			</div>
 		<?php endif; ?>
 
-		<div class="kq-card" style="margin-top:1.5rem;">
+		<div id="kq-portal-reviews" class="kq-card kq-portal-section" style="margin-top:1.5rem;">
 			<h3><?php echo esc_html( (string) $pf['portal_reviews_heading'] ); ?></h3>
 			<?php if ( empty( $reviews ) ) : ?>
 				<p class="kq-muted">دیدگاه تاییدشده‌ای برای مکان‌های شما ثبت نشده است.</p>
@@ -1707,7 +1745,7 @@ function kojaqom_shortcode_business_portal(): string {
 								<form class="kq-inline-reply" data-kq-reply-review="<?php echo esc_attr( (string) $rev->comment_ID ); ?>">
 									<input type="text" name="reply" class="kq-input" value="<?php echo esc_attr( $existing_reply ); ?>" placeholder="پاسخ رسمی مالک کسب‌وکار..." required />
 									<button type="submit" class="kq-btn kq-btn-primary">ذخیره پاسخ</button>
-									<span class="kq-form-status" data-kq-form-status></span>
+									<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 								</form>
 							<?php else : ?>
 								<p class="kq-muted" style="margin:0.45rem 0 0;font-size:0.84rem;">پاسخ رسمی به دیدگاه مشتریان در پلن فعلی این کسب‌وکار غیرفعال است. <a href="#kq-upgrade-box" style="color:var(--kq-primary);font-weight:700;">ارتقای پلن ←</a></p>
@@ -1719,7 +1757,7 @@ function kojaqom_shortcode_business_portal(): string {
 		</div>
 
 		<?php if ( ! empty( $campaigns ) ) : ?>
-			<div class="kq-card" style="margin-top:1.5rem;">
+			<div id="kq-portal-campaigns" class="kq-card kq-portal-section" style="margin-top:1.5rem;">
 				<h3>آمار کمپین‌ها و پکیج‌های تبلیغاتی شما</h3>
 				<div style="overflow-x:auto;">
 					<table class="kq-table-compact">
@@ -1749,7 +1787,7 @@ function kojaqom_shortcode_business_portal(): string {
 		<?php endif; ?>
 
 		<?php if ( ! empty( $payments ) ) : ?>
-			<div class="kq-card" style="margin-top:1.5rem;">
+			<div id="kq-portal-payments" class="kq-card kq-portal-section" style="margin-top:1.5rem;">
 				<h3>تاریخچه فاکتورها و پرداخت‌های آنلاین</h3>
 				<div style="overflow-x:auto;">
 					<table class="kq-table-compact">
@@ -1802,11 +1840,11 @@ function kojaqom_shortcode_business_portal(): string {
 				<?php endif; ?>
 			</div>
 
-			<div id="kq-receipt-modal" class="kq-modal-backdrop" hidden>
+			<div id="kq-receipt-modal" class="kq-modal" role="dialog" aria-modal="true" aria-labelledby="kq-receipt-title" hidden>
 				<div class="kq-card kq-receipt-sheet" style="max-width:540px;width:92%;">
 					<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid var(--kq-primary);padding-bottom:0.75rem;margin-bottom:1rem;">
 						<div>
-							<strong style="font-size:1.15rem;color:var(--kq-primary);"><?php echo esc_html( (string) ( $settings['site_title'] ?? 'کجاقم' ) ); ?></strong>
+							<strong id="kq-receipt-title" style="font-size:1.15rem;color:var(--kq-primary);"><?php echo esc_html( (string) ( $settings['site_title'] ?? 'کجاقم' ) ); ?></strong>
 							<div class="kq-muted" style="font-size:0.82rem;">رسید رسمی پرداخت آنلاین پکیج تبلیغاتی</div>
 						</div>
 						<span class="kq-badge kq-badge-teal">پرداخت تاییدشده</span>
@@ -2225,7 +2263,7 @@ function kojaqom_shortcode_bookmarks(): string {
 	$p = kojaqom_get_pages_content()['interactive_pages'];
 	ob_start();
 	?>
-	<section class="kq-bookmarks-app" data-kq-bookmarks-root>
+	<section class="kq-bookmarks-app">
 		<div class="kq-card" style="margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
 			<div>
 				<h1 style="margin:0;font-size:1.55rem;"><?php echo esc_html( (string) $p['bookmarks_title'] ); ?></h1>
@@ -2276,7 +2314,7 @@ function kojaqom_shortcode_contact(): string {
 				<div class="kq-field kq-field-full">
 					<?php kojaqom_render_turnstile_widget(); ?>
 					<button type="submit" class="kq-btn kq-btn-primary"><?php echo esc_html( (string) $c['submit_btn'] ); ?></button>
-					<div class="kq-form-status" data-kq-form-status></div>
+					<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></div>
 				</div>
 			</form>
 		</div>
@@ -2378,7 +2416,7 @@ function kojaqom_shortcode_user_account(): string {
 				</div>
 				<div class="kq-field-full" style="display:flex;gap:0.65rem;align-items:center;flex-wrap:wrap;">
 					<button type="submit" class="kq-btn kq-btn-primary">ذخیره تغییرات پروفایل</button>
-					<span class="kq-form-status" data-kq-form-status></span>
+					<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 				</div>
 			</form>
 		</div>
@@ -2406,7 +2444,7 @@ function kojaqom_shortcode_user_account(): string {
 						<button type="submit" class="kq-btn kq-btn-primary">تایید و ثبت موبایل</button>
 					</form>
 				<?php endif; ?>
-				<div class="kq-form-status" data-kq-mobile-status style="margin-top:0.5rem;"></div>
+				<div class="kq-form-status" role="status" aria-live="polite" data-kq-mobile-status style="margin-top:0.5rem;"></div>
 			</div>
 		<?php endif; ?>
 	</div>
@@ -2621,7 +2659,7 @@ function kojaqom_shortcode_user_tickets(): string {
 				<?php kojaqom_render_turnstile_widget(); ?>
 				<div class="kq-field-full">
 					<button type="submit" class="kq-btn kq-btn-primary">ارسال تیکت و ثبت گزارش</button>
-					<div class="kq-form-status" data-kq-form-status></div>
+					<div class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></div>
 				</div>
 			</form>
 		</section>
@@ -2663,7 +2701,7 @@ function kojaqom_shortcode_user_tickets(): string {
 								<form class="kq-inline-reply" data-kq-user-ticket-reply="<?php echo esc_attr( (string) $tk->id ); ?>">
 									<input type="text" name="body" class="kq-input" placeholder="ارسال توضیحات تکمیلی یا پاسخ به پشتیبانی..." required />
 									<button type="submit" class="kq-btn kq-btn-outline">ارسال پاسخ</button>
-									<span class="kq-form-status" data-kq-form-status></span>
+									<span class="kq-form-status" role="status" aria-live="polite" data-kq-form-status></span>
 								</form>
 							<?php else : ?>
 								<p class="kq-muted" style="margin:0.5rem 0 0;font-size:0.84rem;">این تیکت توسط تیم پشتیبانی بررسی و بسته شده است.</p>

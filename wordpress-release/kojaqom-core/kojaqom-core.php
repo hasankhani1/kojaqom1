@@ -1478,6 +1478,90 @@ function kojaqom_get_hidden_or_blocked_place_ids(): array {
 }
 
 /**
+ * Count publicly visible published Places in a taxonomy term (excludes blocked, page-blocked, and temp-hidden places).
+ */
+function kojaqom_count_visible_places_in_term( int $term_id, string $taxonomy ): int {
+	static $term_counts = array();
+	$cache_key          = $taxonomy . ':' . $term_id;
+	if ( isset( $term_counts[ $cache_key ] ) ) {
+		return $term_counts[ $cache_key ];
+	}
+	if ( $term_id <= 0 || '' === $taxonomy || ! class_exists( 'WP_Query' ) ) {
+		return 0;
+	}
+	$hidden = kojaqom_get_hidden_or_blocked_place_ids();
+	$args   = array(
+		'post_type'              => 'kojaqom_place',
+		'post_status'            => 'publish',
+		'posts_per_page'         => 1,
+		'fields'                 => 'ids',
+		'no_found_rows'          => false,
+		'update_post_meta_cache' => false,
+		'update_post_term_cache' => false,
+		'tax_query'              => array(
+			array(
+				'taxonomy'         => $taxonomy,
+				'field'            => 'term_id',
+				'terms'            => $term_id,
+				'include_children' => true,
+			),
+		),
+	);
+	if ( ! empty( $hidden ) ) {
+		$args['post__not_in'] = $hidden;
+	}
+	$q                         = new WP_Query( $args );
+	$term_counts[ $cache_key ] = (int) $q->found_posts;
+	return $term_counts[ $cache_key ];
+}
+
+/**
+ * Return published, publicly available Place IDs that have linked the given blog/article ID via `_kojaqom_related_blog_ids`.
+ *
+ * @return array<int, int>
+ */
+function kojaqom_get_places_linked_to_article( int $article_id, int $limit = 6 ): array {
+	if ( $article_id <= 0 ) {
+		return array();
+	}
+	global $wpdb;
+	if ( ! isset( $wpdb->postmeta, $wpdb->posts ) ) {
+		return array();
+	}
+	$like = '%' . $wpdb->esc_like( (string) $article_id ) . '%';
+	$rows = (array) $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT pm.post_id, pm.meta_value
+			 FROM {$wpdb->postmeta} pm
+			 INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id AND p.post_type = 'kojaqom_place' AND p.post_status = 'publish'
+			 WHERE pm.meta_key = '_kojaqom_related_blog_ids' AND pm.meta_value LIKE %s
+			 ORDER BY p.post_date DESC
+			 LIMIT 60",
+			$like
+		)
+	);
+	if ( empty( $rows ) ) {
+		return array();
+	}
+	$hidden = kojaqom_get_hidden_or_blocked_place_ids();
+	$out    = array();
+	foreach ( $rows as $row ) {
+		$pid = (int) ( $row->post_id ?? 0 );
+		if ( $pid <= 0 || in_array( $pid, $hidden, true ) ) {
+			continue;
+		}
+		$tokens = array_values( array_unique( array_filter( array_map( 'absint', explode( ',', (string) ( $row->meta_value ?? '' ) ) ) ) ) );
+		if ( in_array( $article_id, $tokens, true ) ) {
+			$out[] = $pid;
+			if ( count( $out ) >= max( 1, $limit ) ) {
+				break;
+			}
+		}
+	}
+	return $out;
+}
+
+/**
  * Update a Place's independent display visibility (`public`, `temp_hidden`, or `page_blocked`).
  * Does NOT alter violation-block flags or lock the linked business owner's portal.
  */
