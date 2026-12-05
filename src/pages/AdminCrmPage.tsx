@@ -12,15 +12,18 @@ import {
   EyeOff,
   Flag,
   GitBranch,
+  Inbox,
   KeyRound,
   Layers,
   LayoutDashboard,
   Lock,
   MessageSquare,
+  Search,
   Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sliders,
   Tag,
   UserCheck,
   UserCog,
@@ -30,7 +33,7 @@ import {
 } from 'lucide-react';
 import { useApp, SiteSettings } from '../context/AppContext';
 import { apiFetch, EntitlementTier, faDate, faNum, faPrice, getAccessToken, hasPermission, isStaffUser, labelOf } from '../lib/api';
-import { Locale, translate } from '../i18n';
+import { cycleLocale, getLocaleDir, Locale, translate } from '../i18n';
 import { AuthGate } from '../components/AuthGate';
 import {
   CrmSystemSettingsCard,
@@ -60,9 +63,19 @@ import {
   TasksTab,
   WebhooksTab,
 } from '../components/CrmPhase5Tabs';
+import { CrmOpsMaintenanceCard } from '../components/CrmOpsMaintenanceCard';
+import { CityLifeAdminTab } from '../components/CityLifeAdminTab';
+import { CommandPalette } from '../components/CommandPalette';
+import { FieldRegistryTab } from '../components/FieldRegistryTab';
+import { KnowledgeWorkspaceTab } from '../components/KnowledgeWorkspaceTab';
+import { UnifiedApprovalQueueTab } from '../components/UnifiedApprovalQueueTab';
 
 type SectionKey =
   | 'overview'
+  | 'approvals'
+  | 'knowledge'
+  | 'citylife'
+  | 'field_registry'
   | 'places'
   | 'branches'
   | 'claims'
@@ -91,6 +104,11 @@ export function AdminCrmPage() {
   const [section, setSection] = useState<SectionKey>('overview');
   const [locale, setLocale] = useState<Locale>('fa');
   const [feedback, setFeedback] = useState('');
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [pendingBadges, setPendingBadges] = useState<{
+    total_pending: number;
+    counts: Record<string, number>;
+  }>({ total_pending: 0, counts: {} });
 
   // Data states
   const [overview, setOverview] = useState<{ stats: Record<string, number>; recent_logs: Array<{ id: number; actor_name: string; action: string; details: string; created_at: string }> } | null>(null);
@@ -135,12 +153,37 @@ export function AdminCrmPage() {
     }
   };
 
+  const refreshPendingBadges = async () => {
+    try {
+      const res = await apiFetch<{ total_pending: number; counts: Record<string, number> }>('/api/admin/approvals/unified');
+      setPendingBadges({
+        total_pending: res.total_pending || 0,
+        counts: res.counts || {},
+      });
+    } catch {
+      // ignore if user lacks queue perms
+    }
+  };
+
   useEffect(() => {
     if (isStaff) {
       void loadSection(section);
+      void refreshPendingBadges();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStaff, section]);
+
+  useEffect(() => {
+    if (!isStaff) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStaff]);
 
   if (!user) {
     return (
@@ -217,6 +260,10 @@ export function AdminCrmPage() {
 
   const allNavItems: Array<{ k: SectionKey; l: string; perm?: string; icon: React.ReactNode }> = [
     { k: 'overview', l: translate(locale, 'crm.nav.overview'), icon: <LayoutDashboard className="w-4 h-4" /> },
+    { k: 'approvals', l: 'صندوق یکپارچه بررسی', icon: <Inbox className="w-4 h-4" /> },
+    { k: 'knowledge', l: translate(locale, 'crm.nav.knowledge'), perm: 'place.read', icon: <BookOpen className="w-4 h-4" /> },
+    { k: 'citylife', l: 'پیشنهادها و مسیرها', perm: 'suggestion.decide', icon: <MessageSquare className="w-4 h-4" /> },
+    { k: 'field_registry', l: translate(locale, 'crm.nav.field_registry'), perm: 'field_registry.manage', icon: <Sliders className="w-4 h-4" /> },
     { k: 'leads', l: translate(locale, 'crm.nav.leads'), perm: 'lead.read', icon: <CheckCircle2 className="w-4 h-4" /> },
     { k: 'places', l: translate(locale, 'crm.nav.places'), perm: 'place.read', icon: <Building2 className="w-4 h-4" /> },
     { k: 'branches', l: translate(locale, 'crm.nav.branches'), perm: 'branch.approve', icon: <GitBranch className="w-4 h-4" /> },
@@ -244,7 +291,7 @@ export function AdminCrmPage() {
   const navItems = allNavItems.filter((item) => !item.perm || hasPermission(user, item.perm));
 
   return (
-    <div dir={locale === 'fa' ? 'rtl' : 'ltr'} className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div dir={getLocaleDir(locale)} className="max-w-7xl mx-auto px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Sidebar Navigation */}
       <aside className="lg:col-span-3 bg-white border border-slate-200 rounded-2xl p-4 space-y-1.5">
         <div className="px-3 py-2 border-b border-slate-100 mb-2 flex items-start justify-between gap-2">
@@ -255,28 +302,69 @@ export function AdminCrmPage() {
           </div>
           <button
             type="button"
-            onClick={() => setLocale(locale === 'fa' ? 'en' : 'fa')}
+            onClick={() => setLocale(cycleLocale(locale))}
             className="px-2 py-1 text-[11px] font-bold border border-slate-200 hover:bg-slate-100 rounded-md text-slate-700"
-            title="Switch Language (i18n)"
+            title="Switch Language (fa / ar / en)"
           >
             {translate(locale, 'crm.lang.toggle')}
           </button>
         </div>
-        {navItems.map((item) => (
-          <button
-            key={item.k}
-            type="button"
-            onClick={() => setSection(item.k)}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-              section === item.k
-                ? 'bg-teal-700 text-white'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            {item.icon}
-            <span className="truncate">{item.l}</span>
-          </button>
-        ))}
+        <button
+          type="button"
+          onClick={() => setCmdOpen(true)}
+          className="w-full flex items-center justify-between gap-2 px-3 py-2 mb-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-teal-50/60 hover:border-teal-300 text-xs text-slate-600 transition-colors"
+        >
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <Search className="w-3.5 h-3.5 text-teal-700" />
+            جست‌وجوی سریع پنل...
+          </span>
+          <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white border border-slate-200 rounded text-slate-500" dir="ltr">
+            Ctrl+K
+          </kbd>
+        </button>
+        {navItems.map((item) => {
+          const badgeMap: Partial<Record<SectionKey, number>> = {
+            approvals: pendingBadges.total_pending,
+            citylife: pendingBadges.counts.suggestion || 0,
+            knowledge: pendingBadges.counts.knowledge_review || 0,
+            reviews: pendingBadges.counts.review || 0,
+            branches: pendingBadges.counts.branch || 0,
+            claims: pendingBadges.counts.claim || 0,
+            reports: pendingBadges.counts.report || 0,
+            tickets: overview?.stats?.open_tickets || 0,
+          };
+          const count = badgeMap[item.k] || 0;
+          return (
+            <button
+              key={item.k}
+              type="button"
+              onClick={() => setSection(item.k)}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                section === item.k
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                {item.icon}
+                <span className="truncate">{item.l}</span>
+              </span>
+              {count > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums shrink-0 ${
+                    section === item.k
+                      ? 'bg-white/20 text-white'
+                      : item.k === 'approvals' || item.k === 'reports'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-slate-200 text-slate-800'
+                  }`}
+                >
+                  {faNum(count)}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </aside>
 
       {/* Main Content Viewport */}
@@ -630,6 +718,88 @@ export function AdminCrmPage() {
                 </div>
               </div>
 
+              {/* Configurable Homepage Section Order (Spec 11.4) */}
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">چیدمان بخش‌های صفحهٔ اصلی</h3>
+                    <p className="text-xs text-slate-500">ترتیب نمایش بخش‌های صفحهٔ اول سایت را با دکمه‌های بالا و پایین جابه‌جا کنید.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSiteForm({
+                        ...siteForm,
+                        homepage_section_order: [
+                          'knowledge',
+                          'time_budget',
+                          'events',
+                          'neighborhoods',
+                          'commercial',
+                          'offers',
+                          'magazine',
+                          'participate',
+                        ],
+                      })
+                    }
+                    className="text-xs font-semibold text-teal-700 hover:underline"
+                  >
+                    بازنشانی پیش‌فرض
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {(
+                    siteForm.homepage_section_order && siteForm.homepage_section_order.length > 0
+                      ? siteForm.homepage_section_order
+                      : ['knowledge', 'time_budget', 'events', 'neighborhoods', 'commercial', 'offers', 'magazine', 'participate']
+                  ).map((secKey, idx, arr) => {
+                    const labels: Record<string, string> = {
+                      knowledge: 'لایه اول: مرجع دانش (اماکن مذهبی، تاریخی و فرهنگی)',
+                      time_budget: 'بخش «من X ساعت وقت دارم» و مسیرهای پیشنهادی',
+                      events: 'بخش «امروز در قم» و تقویم رویدادها',
+                      neighborhoods: 'بخش کاوش محله‌های قم و نقشه لایه‌ای',
+                      commercial: 'لایه دوم: خدمات، کسب‌وکارهای حضوری و آنلاین',
+                      offers: 'تخفیف‌ها و کدهای تخفیف فعال',
+                      magazine: 'لایه سوم: کالکشن‌ها و مجله شهری',
+                      participate: 'فراخوان مشارکت مردمی و ثبت کسب‌وکار',
+                    };
+                    const moveSec = (delta: -1 | 1) => {
+                      const next = [...arr];
+                      const target = idx + delta;
+                      if (target < 0 || target >= next.length) return;
+                      const [moved] = next.splice(idx, 1);
+                      next.splice(target, 0, moved);
+                      setSiteForm({ ...siteForm, homepage_section_order: next });
+                    };
+                    return (
+                      <div key={secKey} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50">
+                        <span className="font-semibold text-slate-800">
+                          {faNum(idx + 1)}. {labels[secKey] || secKey}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSec(-1)}
+                            className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-35"
+                          >
+                            بالا
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === arr.length - 1}
+                            onClick={() => moveSec(1)}
+                            className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-35"
+                          >
+                            پایین
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button type="submit" className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg">
                 ذخیره تنظیمات CMS و تعرفه‌ها
               </button>
@@ -665,13 +835,37 @@ export function AdminCrmPage() {
           </div>
         )}
 
+        {/* STAGE 1, 2, 4 & 5: UNIFIED APPROVALS, KNOWLEDGE LAYER, CITY LIFE & FIELD REGISTRY */}
+        {section === 'approvals' && (
+          <UnifiedApprovalQueueTab
+            onJumpToTab={(tabKey) => setSection(tabKey as SectionKey)}
+            onFeedback={setFeedback}
+            onQueueMutated={() => void refreshPendingBadges()}
+          />
+        )}
+        {section === 'knowledge' && <KnowledgeWorkspaceTab user={user} locale={locale} onFeedback={setFeedback} />}
+        {section === 'citylife' && <CityLifeAdminTab permissions={user.permissions || []} />}
+        {section === 'field_registry' && <FieldRegistryTab user={user} locale={locale} onFeedback={setFeedback} />}
+
         {/* PHASE 1 CORE GOVERNANCE TABS */}
         {section === 'staff' && <StaffManagementTab user={user} locale={locale} onFeedback={setFeedback} />}
         {section === 'rbac' && <RbacMatrixTab user={user} locale={locale} onFeedback={setFeedback} />}
         {section === 'secrets' && <SecretsVaultTab user={user} locale={locale} onFeedback={setFeedback} />}
-        {section === 'settings' && <CrmSystemSettingsCard user={user} onFeedback={setFeedback} />}
+        {section === 'settings' && (
+          <div className="space-y-6">
+            <CrmSystemSettingsCard user={user} onFeedback={setFeedback} />
+            <CrmOpsMaintenanceCard user={user} onFeedback={setFeedback} />
+          </div>
+        )}
         {section === 'audit' && <ImmutableAuditTab user={user} locale={locale} onFeedback={setFeedback} />}
       </div>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        navTargets={navItems.map((n) => ({ key: n.k, label: n.l }))}
+        onSelectSection={(k) => setSection(k as SectionKey)}
+      />
 
       {/* Modal: Independent Display Page Visibility Control */}
       {visEdit && (

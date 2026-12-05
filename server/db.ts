@@ -2,7 +2,10 @@ import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { seedCityLifeData } from './cityLife.ts';
 import { maskPhonesInObject, maskPhonesInText } from './crypto.ts';
+import { seedFieldRegistryAndOrganizations } from './fieldRegistry.ts';
+import { seedKnowledgeLayerData } from './knowledge.ts';
 import { seedDefaultRolePermissions } from './rbac.ts';
 
 // Support cPanel-friendly DATA_DIR outside public/ webroot (or DB_PATH override for tests/deployments)
@@ -23,6 +26,14 @@ if (dbPath !== ':memory:') {
 }
 db.pragma('foreign_keys = ON');
 db.pragma('busy_timeout = 5000');
+
+export function getDataDirPath(): string {
+  return defaultDataDir;
+}
+
+export function getDatabaseFilePath(): string {
+  return dbPath;
+}
 
 export interface EntitlementTier {
   duration_days: number;
@@ -110,6 +121,19 @@ export const DEFAULT_ENTITLEMENTS: EntitlementMatrix = {
   },
 };
 
+export const HOMEPAGE_SECTION_KEYS = [
+  'knowledge',
+  'time_budget',
+  'events',
+  'neighborhoods',
+  'commercial',
+  'offers',
+  'magazine',
+  'participate',
+] as const;
+
+export type HomepageSectionKey = (typeof HOMEPAGE_SECTION_KEYS)[number];
+
 export interface SiteSettings {
   site_title: string;
   site_tagline: string;
@@ -130,6 +154,7 @@ export interface SiteSettings {
   terms_body: string;
   primary_color: string;
   copyright_text: string;
+  homepage_section_order?: HomepageSectionKey[];
 }
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
@@ -152,10 +177,11 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   terms_body: 'ثبت هرگونه اطلاعات نادرست، تبلیغ کالاهای غیرمجاز یا نقض حقوق مصرف‌کنندگان موجب محدودیت نمایش یا مسدودی پرونده کسب‌وکار خواهد شد. شهروندان می‌توانند پس از ورود به حساب کاربری، هرگونه تخلف را مستقیماً از صفحه همان کسب‌وکار گزارش دهند.',
   primary_color: '#0f766e',
   copyright_text: 'تمامی حقوق مادی و معنوی برای سامانه مستقل کجاقم محفوظ است.',
+  homepage_section_order: [...HOMEPAGE_SECTION_KEYS],
 };
 
 export interface CrmSystemSettings {
-  default_locale: 'fa' | 'en';
+  default_locale: 'fa' | 'ar' | 'en';
   payment_default_gateway: 'zarinpal' | 'zibal';
   payment_sandbox_mode: boolean;
   sms_provider: 'kavenegar' | 'melipayamak' | 'farazsms' | 'ghasedak' | 'custom_http';
@@ -1343,8 +1369,467 @@ export function initSchema(): void {
     END;
   `);
 
-  // Seed default 6-role RBAC permission matrix idempotently
+  // ============================================================================
+  // Phase 6 Schema: Public UUIDs, Geo Bounding-Box & Cursor Indexes, Dual CAPTCHA
+  // ============================================================================
+  const uuidTables = ['places', 'owners', 'branches', 'offers', 'reviews', 'articles', 'events', 'collections'];
+  for (const tbl of uuidTables) {
+    addColumnIfMissing(tbl, 'uuid', 'TEXT');
+    const missing = db.prepare(`SELECT id FROM ${tbl} WHERE uuid IS NULL OR uuid = ''`).all() as Array<{ id: number }>;
+    if (missing.length > 0) {
+      const upd = db.prepare(`UPDATE ${tbl} SET uuid = ? WHERE id = ?`);
+      const fillTx = db.transaction(() => {
+        for (const r of missing) {
+          upd.run(crypto.randomUUID(), r.id);
+        }
+      });
+      fillTx();
+    }
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS captcha_challenges (
+      id TEXT PRIMARY KEY,
+      answer_hash TEXT NOT NULL,
+      ip_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      consumed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_places_uuid ON places(uuid);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_owners_uuid ON owners(uuid);
+    CREATE INDEX IF NOT EXISTS idx_places_geo_public ON places(status, visibility_status, lat, lng);
+    CREATE INDEX IF NOT EXISTS idx_places_cursor_featured ON places(status, visibility_status, is_promoted DESC, is_featured DESC, rating DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_places_cat_neigh ON places(category_id, neighborhood_id, status, visibility_status);
+    CREATE INDEX IF NOT EXISTS idx_offers_active_place ON offers(place_id, status, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_captcha_expires ON captcha_challenges(expires_at);
+  `);
+
+  // ============================================================================
+  // Stage 1 (3-Layer City Platform): Organizations, Steward Binding, & Dynamic Field Registry
+  // ============================================================================
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS organizations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      slug TEXT NOT NULL UNIQUE,
+      name_fa TEXT NOT NULL,
+      name_ar TEXT DEFAULT '',
+      name_en TEXT DEFAULT '',
+      org_type TEXT NOT NULL DEFAULT 'religious',
+      official_phone TEXT DEFAULT '',
+      official_email TEXT DEFAULT '',
+      website TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      description_fa TEXT DEFAULT '',
+      is_verified INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS place_kinds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      layer TEXT NOT NULL DEFAULT 'commercial',
+      title_fa TEXT NOT NULL,
+      title_ar TEXT NOT NULL DEFAULT '',
+      title_en TEXT NOT NULL DEFAULT '',
+      icon TEXT NOT NULL DEFAULT 'map-pin',
+      color TEXT NOT NULL DEFAULT '#0F766E',
+      allow_commercial_ads INTEGER NOT NULL DEFAULT 1,
+      strict_moderation INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS place_subkinds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind_id INTEGER NOT NULL,
+      code TEXT NOT NULL UNIQUE,
+      title_fa TEXT NOT NULL,
+      title_ar TEXT NOT NULL DEFAULT '',
+      title_en TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (kind_id) REFERENCES place_kinds(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS field_definitions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind_id INTEGER NOT NULL,
+      field_key TEXT NOT NULL,
+      label_fa TEXT NOT NULL,
+      label_ar TEXT NOT NULL DEFAULT '',
+      label_en TEXT NOT NULL DEFAULT '',
+      field_type TEXT NOT NULL DEFAULT 'text',
+      options_json TEXT NOT NULL DEFAULT '[]',
+      is_required INTEGER NOT NULL DEFAULT 0,
+      is_filterable INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(kind_id, field_key),
+      FOREIGN KEY (kind_id) REFERENCES place_kinds(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS place_field_values (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      field_definition_id INTEGER NOT NULL,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(place_id, field_definition_id),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (field_definition_id) REFERENCES field_definitions(id) ON DELETE CASCADE
+    );
+  `);
+
+  addColumnIfMissing('users', 'steward_organization_id', 'INTEGER DEFAULT NULL');
+  addColumnIfMissing('places', 'kind_id', 'INTEGER DEFAULT NULL');
+  addColumnIfMissing('places', 'subkind_id', 'INTEGER DEFAULT NULL');
+  addColumnIfMissing('places', 'content_layer', "TEXT NOT NULL DEFAULT 'commercial'");
+  addColumnIfMissing('places', 'organization_id', 'INTEGER DEFAULT NULL');
+  addColumnIfMissing('places', 'editorial_status', "TEXT NOT NULL DEFAULT 'published'");
+  addColumnIfMissing('places', 'last_verified_at', 'TEXT DEFAULT NULL');
+  addColumnIfMissing('places', 'verified_by', 'INTEGER DEFAULT NULL');
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_place_subkinds_kind ON place_subkinds(kind_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_field_definitions_kind ON field_definitions(kind_id, is_active, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_place_field_values_place ON place_field_values(place_id);
+    CREATE INDEX IF NOT EXISTS idx_places_kind_layer ON places(kind_id, content_layer, editorial_status);
+    CREATE INDEX IF NOT EXISTS idx_places_org ON places(organization_id);
+    CREATE INDEX IF NOT EXISTS idx_users_steward_org ON users(steward_organization_id);
+  `);
+
+  // ============================================================================
+  // Stage 2 (Knowledge Layer): Translations, Persons, Sources, Media, Glossary,
+  // Editorial Revisions (Diff/Rollback), & Verification Freshness Logs
+  // ============================================================================
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS place_translations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      locale TEXT NOT NULL,
+      title TEXT NOT NULL,
+      excerpt TEXT DEFAULT '',
+      description TEXT DEFAULT '',
+      visiting_notes TEXT DEFAULT '',
+      seo_title TEXT DEFAULT '',
+      seo_description TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft',
+      translator_user_id INTEGER DEFAULT NULL,
+      approved_by INTEGER DEFAULT NULL,
+      published_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(place_id, locale),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (translator_user_id) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS persons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      slug TEXT NOT NULL UNIQUE,
+      full_name_fa TEXT NOT NULL,
+      full_name_ar TEXT DEFAULT '',
+      full_name_en TEXT DEFAULT '',
+      title_fa TEXT DEFAULT '',
+      era TEXT DEFAULT '',
+      birth_year TEXT DEFAULT '',
+      death_year TEXT DEFAULT '',
+      biography_fa TEXT DEFAULT '',
+      biography_ar TEXT DEFAULT '',
+      biography_en TEXT DEFAULT '',
+      portrait_url TEXT DEFAULT '',
+      is_published INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS place_persons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      person_id INTEGER NOT NULL,
+      relation_role TEXT NOT NULL DEFAULT 'related',
+      note_fa TEXT DEFAULT '',
+      UNIQUE(place_id, person_id, relation_role),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      title_fa TEXT NOT NULL,
+      author TEXT DEFAULT '',
+      publisher TEXT DEFAULT '',
+      publication_year TEXT DEFAULT '',
+      source_type TEXT NOT NULL DEFAULT 'book',
+      url TEXT DEFAULT '',
+      isbn_or_ref TEXT DEFAULT '',
+      reliability_level TEXT NOT NULL DEFAULT 'primary',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS place_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      source_id INTEGER NOT NULL,
+      citation_note TEXT DEFAULT '',
+      page_ref TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(place_id, source_id),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      media_type TEXT NOT NULL DEFAULT 'image',
+      url TEXT NOT NULL,
+      stored_name TEXT DEFAULT '',
+      mime_type TEXT DEFAULT '',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      alt_fa TEXT NOT NULL DEFAULT '',
+      alt_ar TEXT DEFAULT '',
+      alt_en TEXT DEFAULT '',
+      caption_fa TEXT DEFAULT '',
+      credit_author TEXT DEFAULT '',
+      license_type TEXT NOT NULL DEFAULT 'editorial_owned',
+      exif_stripped INTEGER NOT NULL DEFAULT 1,
+      language TEXT NOT NULL DEFAULT 'fa',
+      duration_sec INTEGER DEFAULT NULL,
+      moderation_status TEXT NOT NULL DEFAULT 'approved',
+      uploaded_by_user_id INTEGER DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS place_media (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      media_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      is_cover INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(place_id, media_id),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (media_id) REFERENCES media_assets(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS glossary_terms (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      slug TEXT NOT NULL UNIQUE,
+      term_fa TEXT NOT NULL,
+      term_ar TEXT DEFAULT '',
+      term_en TEXT DEFAULT '',
+      definition_fa TEXT NOT NULL,
+      definition_ar TEXT DEFAULT '',
+      definition_en TEXT DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'culture',
+      is_faq INTEGER NOT NULL DEFAULT 0,
+      is_published INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS content_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entity_type TEXT NOT NULL DEFAULT 'place',
+      entity_id INTEGER NOT NULL,
+      version_no INTEGER NOT NULL,
+      editorial_status TEXT NOT NULL DEFAULT 'draft',
+      snapshot_json TEXT NOT NULL,
+      diff_json TEXT DEFAULT NULL,
+      change_summary TEXT DEFAULT '',
+      editor_user_id INTEGER DEFAULT NULL,
+      editor_name TEXT NOT NULL DEFAULT 'سیستم',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(entity_type, entity_id, version_no),
+      FOREIGN KEY (editor_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS verification_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      place_id INTEGER NOT NULL,
+      verified_by INTEGER DEFAULT NULL,
+      verifier_name TEXT NOT NULL DEFAULT 'تحریریه کجاقم',
+      verification_method TEXT NOT NULL DEFAULT 'official_source',
+      notes TEXT DEFAULT '',
+      next_review_due_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE,
+      FOREIGN KEY (verified_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_place_translations_lookup ON place_translations(place_id, locale, status);
+    CREATE INDEX IF NOT EXISTS idx_place_persons_place ON place_persons(place_id);
+    CREATE INDEX IF NOT EXISTS idx_place_sources_place ON place_sources(place_id);
+    CREATE INDEX IF NOT EXISTS idx_place_media_place ON place_media(place_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_revisions_entity ON content_revisions(entity_type, entity_id, version_no DESC);
+    CREATE INDEX IF NOT EXISTS idx_verification_place ON verification_logs(place_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_glossary_published ON glossary_terms(is_published, is_faq, category);
+
+    -- Stage 3: Zero-result public search tracking for editorial content gap insights
+    CREATE TABLE IF NOT EXISTS search_zero_results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      query_text TEXT NOT NULL,
+      normalized_query TEXT NOT NULL UNIQUE,
+      locale TEXT NOT NULL DEFAULT 'fa',
+      layer_filter TEXT DEFAULT '',
+      kind_code TEXT DEFAULT '',
+      hit_count INTEGER NOT NULL DEFAULT 1,
+      last_searched_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_zero_results_hits ON search_zero_results(hit_count DESC, last_searched_at DESC);
+    -- Stage 4: City Life Layer (Routes, Stops, Saved Trips, Multi-Calendar Event Occurrences, Collection Items, Article Links, Public & Steward Suggestions)
+    CREATE TABLE IF NOT EXISTS routes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      slug TEXT NOT NULL UNIQUE,
+      title_fa TEXT NOT NULL,
+      title_ar TEXT DEFAULT '',
+      title_en TEXT DEFAULT '',
+      excerpt_fa TEXT DEFAULT '',
+      description_fa TEXT DEFAULT '',
+      transport_mode TEXT NOT NULL DEFAULT 'walking',
+      duration_minutes INTEGER NOT NULL DEFAULT 120,
+      best_season TEXT DEFAULT 'چهارفصل',
+      audience TEXT NOT NULL DEFAULT 'all',
+      difficulty TEXT NOT NULL DEFAULT 'easy',
+      cover_image TEXT DEFAULT '/assets/images/place_timcheh_bazaar_1794248980212.jpg',
+      is_published INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 10,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS route_stops (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      route_id INTEGER NOT NULL,
+      place_id INTEGER NOT NULL,
+      stop_order INTEGER NOT NULL DEFAULT 1,
+      duration_minutes INTEGER NOT NULL DEFAULT 45,
+      note_fa TEXT DEFAULT '',
+      transit_note_fa TEXT DEFAULT '',
+      UNIQUE(route_id, stop_order),
+      FOREIGN KEY (route_id) REFERENCES routes(id) ON DELETE CASCADE,
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS saved_trips (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      share_code TEXT NOT NULL UNIQUE,
+      user_id INTEGER DEFAULT NULL,
+      title TEXT NOT NULL,
+      persona TEXT DEFAULT 'tourist',
+      trip_date TEXT DEFAULT '',
+      transport_mode TEXT NOT NULL DEFAULT 'walking',
+      stops_json TEXT NOT NULL DEFAULT '[]',
+      notes TEXT DEFAULT '',
+      is_public INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS event_occurrences (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL,
+      start_at_utc TEXT NOT NULL,
+      end_at_utc TEXT DEFAULT NULL,
+      jalali_label TEXT DEFAULT '',
+      hijri_label TEXT DEFAULT '',
+      venue_note TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS collection_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      collection_id INTEGER NOT NULL,
+      place_id INTEGER NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 1,
+      editorial_note_fa TEXT DEFAULT '',
+      UNIQUE(collection_id, place_id),
+      FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS article_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      article_id INTEGER NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id INTEGER NOT NULL,
+      label TEXT DEFAULT '',
+      UNIQUE(article_id, target_type, target_id),
+      FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS suggestions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT NOT NULL UNIQUE,
+      tracking_code TEXT NOT NULL UNIQUE,
+      target_type TEXT NOT NULL DEFAULT 'place',
+      place_id INTEGER DEFAULT NULL,
+      organization_id INTEGER DEFAULT NULL,
+      suggestion_kind TEXT NOT NULL DEFAULT 'correction',
+      submitter_type TEXT NOT NULL DEFAULT 'public',
+      submitter_user_id INTEGER DEFAULT NULL,
+      submitter_name TEXT DEFAULT '',
+      submitter_contact TEXT DEFAULT '',
+      proposed_changes_json TEXT NOT NULL DEFAULT '{}',
+      summary TEXT NOT NULL,
+      details TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'submitted',
+      public_response TEXT DEFAULT '',
+      reviewed_by INTEGER DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (place_id) REFERENCES places(id) ON DELETE SET NULL,
+      FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL,
+      FOREIGN KEY (submitter_user_id) REFERENCES users(id) ON DELETE SET NULL,
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_routes_published ON routes(is_published, sort_order ASC);
+    CREATE INDEX IF NOT EXISTS idx_route_stops_route ON route_stops(route_id, stop_order ASC);
+    CREATE INDEX IF NOT EXISTS idx_saved_trips_user ON saved_trips(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_event_occ_event ON event_occurrences(event_id, start_at_utc ASC);
+    CREATE INDEX IF NOT EXISTS idx_collection_items_col ON collection_items(collection_id, sort_order ASC);
+    CREATE INDEX IF NOT EXISTS idx_suggestions_status ON suggestions(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_suggestions_org ON suggestions(organization_id, created_at DESC);
+  `);
+
+  addColumnIfMissing('places', 'editorial_notes', "TEXT DEFAULT ''");
+  addColumnIfMissing('events', 'event_type', "TEXT NOT NULL DEFAULT 'cultural'");
+  addColumnIfMissing('events', 'calendar_system', "TEXT NOT NULL DEFAULT 'jalali'");
+  addColumnIfMissing('events', 'jalali_date', "TEXT DEFAULT ''");
+  addColumnIfMissing('events', 'hijri_date', "TEXT DEFAULT ''");
+  addColumnIfMissing('events', 'occasion_title', "TEXT DEFAULT ''");
+  addColumnIfMissing('events', 'ticket_info', "TEXT DEFAULT ''");
+  addColumnIfMissing('events', 'is_free', 'INTEGER NOT NULL DEFAULT 1');
+  addColumnIfMissing('events', 'place_id', 'INTEGER DEFAULT NULL');
+
+  // Seed default 10-role RBAC permission matrix, 9-kind Dynamic Field Registry, Knowledge Layer & City Life Qom content idempotently
   seedDefaultRolePermissions(db);
+  seedFieldRegistryAndOrganizations(db);
+  seedKnowledgeLayerData(db);
+  seedCityLifeData(db);
 }
 
 export function getSetting<T>(key: string, fallback: T): T {
@@ -1528,9 +2013,10 @@ export function runMaintenanceSweep(): void {
     WHERE status = 'pending' AND created_at < datetime('now', '-48 hours')
   `).run();
 
-  // Clean expired rate-limit buckets & old consumed/expired OTPs
+  // Clean expired rate-limit buckets, old consumed/expired OTPs, and expired CAPTCHA challenges
   db.prepare('DELETE FROM rate_limit_buckets WHERE reset_at < ?').run(Date.now());
   db.prepare(`DELETE FROM otp_challenges WHERE expires_at < datetime('now', '-1 day')`).run();
+  db.prepare(`DELETE FROM captcha_challenges WHERE expires_at < datetime('now', '-1 hour')`).run();
 
   // Retain audit logs for configured period (minimum 90 days)
   const crmCfg = getCrmSystemSettings();

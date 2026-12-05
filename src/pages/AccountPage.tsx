@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { LogOut, ShieldAlert, Star } from 'lucide-react';
+import { Download, LogOut, ShieldAlert, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { apiFetch, faDate, faNum, PlaceSummary } from '../lib/api';
+import { apiFetch, faDate, faNum, getAccessToken, PlaceSummary } from '../lib/api';
 import { AuthGate } from '../components/AuthGate';
 
 export function AccountPage() {
@@ -15,6 +15,10 @@ export function AccountPage() {
   const [newPassword, setNewPassword] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [dsarMsg, setDsarMsg] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -64,6 +68,42 @@ export function AccountPage() {
       await logout();
     } catch {
       await logout();
+    }
+  };
+
+  const downloadMyData = async () => {
+    setDsarMsg('');
+    const token = getAccessToken();
+    const res = await fetch('/api/user/data-export', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      setDsarMsg('خطا در تهیه خروجی داده‌های شخصی.');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kojaqom-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setDsarMsg('فایل داده‌های شخصی شما دانلود شد.');
+  };
+
+  const handleAnonymizeAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDsarMsg('');
+    try {
+      const res = await apiFetch<{ message: string }>('/api/user/data-delete', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: deleteConfirm, current_password: deletePassword }),
+      });
+      setDsarMsg(res.message);
+      await logout();
+    } catch (e2) {
+      setDsarMsg(e2 instanceof Error ? e2.message : 'خطا در ناشناس‌سازی حساب');
     }
   };
 
@@ -125,7 +165,7 @@ export function AccountPage() {
             </button>
           </form>
 
-          <div className="pt-4 border-t border-slate-100">
+          <div className="pt-4 border-t border-slate-100 space-y-3">
             <button
               type="button"
               onClick={() => void revokeAll()}
@@ -134,6 +174,58 @@ export function AccountPage() {
               <ShieldAlert className="w-4 h-4" />
               خروج امن از همه دستگاه‌های متصل (لغو تمام توکن‌های JWT)
             </button>
+
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="text-xs font-bold text-slate-800">حریم خصوصی و داده‌های شخصی (DSAR)</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void downloadMyData()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-slate-300 hover:bg-slate-50 rounded-lg text-slate-800"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  دریافت خروجی JSON داده‌های من
+                </button>
+                {user.role !== 'owner_admin' && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteOpen((v) => !v)}
+                    className="px-3 py-1.5 text-xs font-semibold border border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg"
+                  >
+                    حذف و ناشناس‌سازی حساب
+                  </button>
+                )}
+              </div>
+              {deleteOpen && user.role !== 'owner_admin' && (
+                <form onSubmit={handleAnonymizeAccount} className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2">
+                  <p className="text-xs text-rose-800">
+                    این عملیات غیرقابل بازگشت است و اطلاعات شخصی شما ناشناس‌سازی و حساب غیرفعال می‌شود.
+                  </p>
+                  <input
+                    type="password"
+                    dir="ltr"
+                    required
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="رمز عبور فعلی"
+                    className="w-full px-3 py-1.5 text-xs border border-rose-200 rounded-lg bg-white"
+                  />
+                  <input
+                    type="text"
+                    dir="ltr"
+                    required
+                    value={deleteConfirm}
+                    onChange={(e) => setDeleteConfirm(e.target.value)}
+                    placeholder="برای تأیید عبارت DELETE را بنویسید"
+                    className="w-full px-3 py-1.5 text-xs border border-rose-200 rounded-lg bg-white"
+                  />
+                  <button type="submit" className="px-3 py-1.5 text-xs font-semibold bg-rose-700 text-white rounded-lg">
+                    تأیید نهایی حذف داده‌ها
+                  </button>
+                </form>
+              )}
+              {dsarMsg && <p className="text-xs font-medium text-teal-800">{dsarMsg}</p>}
+            </div>
           </div>
         </section>
 

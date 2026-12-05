@@ -237,6 +237,59 @@ export function requireOwner(allowBlocked = false) {
   };
 }
 
+/**
+ * Institutional Steward Guard (IDOR-safe):
+ * Restricts steward access strictly to users with role='steward' bound to a verified organization.
+ * Stewards can ONLY suggest edits for places owned by their assigned organization, never direct publish.
+ */
+export function requireSteward(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'برای دسترسی متولی نهاد ابتدا وارد شوید.' });
+    return;
+  }
+  if (!req.user.is_active) {
+    res.status(403).json({ error: 'حساب کاربری شما غیرفعال شده است.' });
+    return;
+  }
+  if (req.user.role !== 'steward' || !req.user.steward_organization_id) {
+    res.status(403).json({ error: 'حساب شما به عنوان متولی تاییدشده هیچ نهادی ثبت نشده است.' });
+    return;
+  }
+  next();
+}
+
+export function assertStewardOwnsPlace(
+  user: AuthUser,
+  placeId: number
+): { ok: true; place: { id: number; title: string; organization_id: number; content_layer: string } } | { ok: false; status: number; error: string } {
+  if (user.role !== 'steward' || !user.steward_organization_id) {
+    return { ok: false, status: 403, error: 'دسترسی متولی معتبر نیست.' };
+  }
+  const place = db
+    .prepare('SELECT id, title, organization_id, content_layer FROM places WHERE id = ?')
+    .get(placeId) as { id: number; title: string; organization_id: number | null; content_layer: string } | undefined;
+
+  if (!place) {
+    return { ok: false, status: 404, error: 'مکان مورد نظر یافت نشد.' };
+  }
+  if (!place.organization_id || place.organization_id !== user.steward_organization_id) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'دسترسی غیرمجاز: متولی هر نهاد فقط به مکان‌های زیرمجموعهٔ همان نهاد دسترسی دارد.',
+    };
+  }
+  return {
+    ok: true,
+    place: {
+      id: place.id,
+      title: place.title,
+      organization_id: place.organization_id,
+      content_layer: place.content_layer,
+    },
+  };
+}
+
 export function idempotencyGuard(req: AuthedRequest, res: Response, next: NextFunction): void {
   const rawKey = req.headers['idempotency-key'];
   if (typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 120) {

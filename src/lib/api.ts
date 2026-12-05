@@ -112,7 +112,18 @@ export async function apiFetch<T = Record<string, unknown>>(
   return data as T;
 }
 
-export type CrmRole = 'owner_admin' | 'manager' | 'sales' | 'support' | 'editor' | 'owner';
+export type CrmRole =
+  | 'owner_admin'
+  | 'manager'
+  | 'content_manager'
+  | 'researcher'
+  | 'translator'
+  | 'media_editor'
+  | 'sales'
+  | 'support'
+  | 'editor'
+  | 'owner'
+  | 'steward';
 export type UserRole = CrmRole | 'citizen';
 
 export interface AuthUser {
@@ -132,12 +143,24 @@ export interface AuthUser {
   owner_id: number | null;
   owner_blocked: boolean;
   portal_active: boolean;
+  steward_organization_id?: number | null;
+  steward_organization_name?: string | null;
 }
 
 export function isStaffUser(user?: AuthUser | null): boolean {
   if (!user) return false;
   if (typeof user.is_staff === 'boolean') return user.is_staff;
-  return ['owner_admin', 'manager', 'sales', 'support', 'editor'].includes(user.role);
+  return [
+    'owner_admin',
+    'manager',
+    'content_manager',
+    'researcher',
+    'translator',
+    'media_editor',
+    'sales',
+    'support',
+    'editor',
+  ].includes(user.role);
 }
 
 export function hasPermission(user: AuthUser | null | undefined, perm: string): boolean {
@@ -172,13 +195,75 @@ export interface EntitlementTier {
   price_toman: number;
 }
 
+export interface FieldRegistryOption {
+  value: string;
+  label_fa: string;
+  label_ar?: string;
+  label_en?: string;
+}
+
+export interface FieldRegistryDefinition {
+  id: number;
+  kind_id: number;
+  field_key: string;
+  label_fa: string;
+  label_ar: string;
+  label_en: string;
+  field_type: 'text' | 'textarea' | 'number' | 'boolean' | 'select' | 'multiselect' | 'url';
+  options: FieldRegistryOption[];
+  is_required: boolean;
+  is_filterable: boolean;
+  sort_order: number;
+}
+
+export interface FieldRegistryKind {
+  id: number;
+  code: string;
+  layer: 'knowledge' | 'commercial';
+  title_fa: string;
+  title_ar: string;
+  title_en: string;
+  icon: string;
+  color: string;
+  allow_commercial_ads: boolean;
+  strict_moderation: boolean;
+  subkinds: Array<{
+    id: number;
+    code: string;
+    title_fa: string;
+    title_ar: string;
+    title_en: string;
+  }>;
+  fields: FieldRegistryDefinition[];
+}
+
 export interface PlaceSummary {
   id: number;
+  uuid?: string;
   slug: string;
   title: string;
   excerpt: string;
   description?: string;
   place_type: 'business' | 'online_business' | 'landmark' | 'service';
+  content_layer?: 'knowledge' | 'commercial';
+  editorial_status?: string;
+  kind_id?: number | null;
+  kind_code?: string | null;
+  kind_title_fa?: string | null;
+  kind_title_ar?: string | null;
+  kind_title_en?: string | null;
+  kind_color?: string | null;
+  subkind_code?: string | null;
+  subkind_title_fa?: string | null;
+  organization_name?: string | null;
+  last_verified_at?: string | null;
+  verified_by_name?: string | null;
+  allow_commercial_ads?: boolean;
+  strict_moderation?: boolean;
+  is_sponsored?: boolean;
+  sponsored_label?: string;
+  locale_used?: 'fa' | 'ar' | 'en';
+  fallback_to_fa?: boolean;
   category_name?: string;
   category_slug?: string;
   neighborhood_name?: string;
@@ -241,10 +326,15 @@ export const LABELS: Record<string, Record<string, string>> = {
   crm_role: {
     owner_admin: 'مدیر اصلی (owner_admin)',
     manager: 'مدیر عملیات (manager)',
+    content_manager: 'سردبیر / مدیر محتوا (content_manager)',
+    researcher: 'پژوهشگر دانش شهر (researcher)',
+    translator: 'مترجم عربی/انگلیسی (translator)',
+    media_editor: 'ویراستار رسانه (media_editor)',
     sales: 'کارشناس فروش (sales)',
     support: 'پشتیبان و نظارت (support)',
     editor: 'ویراستار محتوا (editor)',
     owner: 'صاحب کسب‌وکار (owner)',
+    steward: 'متولی نهاد (steward)',
     citizen: 'شهروند',
   },
   place_type: {

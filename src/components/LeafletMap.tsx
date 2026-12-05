@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useApp } from '../context/AppContext';
 
 declare global {
   interface Window {
@@ -10,8 +11,13 @@ declare global {
 
 export interface MapMarkerItem {
   id: number;
+  uuid?: string;
   slug: string;
   title: string;
+  content_layer?: string;
+  kind_code?: string;
+  kind_title_fa?: string;
+  kind_color?: string;
   category_name?: string;
   neighborhood_name?: string;
   address?: string;
@@ -19,6 +25,7 @@ export interface MapMarkerItem {
   lng: number;
   rating?: number;
   is_open_now?: boolean;
+  distance_km?: number;
 }
 
 interface LeafletMapProps {
@@ -30,6 +37,14 @@ interface LeafletMapProps {
   onPick?: (lat: number, lng: number) => void;
 }
 
+const DEFAULT_TILE_URL = 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+const DEFAULT_ATTRIBUTION = '© CARTO · نقشه شهری قم';
+
+function safeHexColor(color?: string): string {
+  if (color && /^#[0-9a-fA-F]{6}$/.test(color)) return color;
+  return '#0F766E';
+}
+
 export function LeafletMap({
   markers = [],
   center = [34.6416, 50.8789],
@@ -38,12 +53,16 @@ export function LeafletMap({
   pickerMode = false,
   onPick,
 }: LeafletMapProps) {
+  const { bootstrap } = useApp();
   const containerRef = useRef<HTMLDivElement | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mapRef = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const layerRef = useRef<any>(null);
   const navigate = useNavigate();
+
+  const tileUrl = bootstrap?.map_config?.tile_url || DEFAULT_TILE_URL;
+  const tileAttribution = bootstrap?.map_config?.attribution || DEFAULT_ATTRIBUTION;
 
   useEffect(() => {
     const L = window.L;
@@ -57,9 +76,9 @@ export function LeafletMap({
         scrollWheelZoom: true,
       });
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      L.tileLayer(tileUrl, {
         maxZoom: 19,
-        attribution: '© OpenStreetMap',
+        attribution: tileAttribution,
       }).addTo(map);
 
       mapRef.current = map;
@@ -101,11 +120,40 @@ export function LeafletMap({
 
     markers.forEach((m) => {
       if (!Number.isFinite(m.lat) || !Number.isFinite(m.lng)) return;
-      const marker = L.marker([m.lat, m.lng]);
+
+      const pinColor = safeHexColor(m.kind_color);
+      const isKnowledge = m.content_layer === 'knowledge';
+      const dot = document.createElement('span');
+      dot.style.display = 'block';
+      dot.style.width = isKnowledge ? '18px' : '15px';
+      dot.style.height = isKnowledge ? '18px' : '15px';
+      dot.style.borderRadius = '9999px';
+      dot.style.backgroundColor = pinColor;
+      dot.style.border = '2.5px solid #ffffff';
+      dot.style.boxShadow = '0 2px 6px rgba(15, 23, 42, 0.35)';
+
+      const icon = L.divIcon({
+        className: 'kojaqom-map-pin',
+        html: dot.outerHTML,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+      });
+
+      const marker = L.marker([m.lat, m.lng], { icon });
       const wrapper = document.createElement('div');
       wrapper.style.direction = 'rtl';
       wrapper.style.textAlign = 'right';
-      wrapper.style.minWidth = '180px';
+      wrapper.style.minWidth = '190px';
+
+      if (m.kind_title_fa) {
+        const kindTag = document.createElement('div');
+        kindTag.textContent = m.kind_title_fa;
+        kindTag.style.fontSize = '10px';
+        kindTag.style.fontWeight = '700';
+        kindTag.style.color = pinColor;
+        kindTag.style.marginBottom = '2px';
+        wrapper.appendChild(kindTag);
+      }
 
       const titleEl = document.createElement('strong');
       titleEl.textContent = m.title;
@@ -123,8 +171,8 @@ export function LeafletMap({
 
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = 'مشاهده صفحه مکان';
-      btn.style.background = '#0f766e';
+      btn.textContent = isKnowledge ? 'مطالعه پرونده مکان' : 'مشاهده صفحه مکان';
+      btn.style.background = pinColor;
       btn.style.color = '#ffffff';
       btn.style.border = 'none';
       btn.style.borderRadius = '6px';

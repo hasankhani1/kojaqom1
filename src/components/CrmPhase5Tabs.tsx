@@ -1107,6 +1107,38 @@ interface AnalyticsPayload {
     days_left: number;
     price_toman: number;
   }>;
+  knowledge_metrics?: {
+    total_knowledge_places: number;
+    published_count: number;
+    in_review_count: number;
+    in_progress_count: number;
+    stale_over_12m_count: number;
+    pending_suggestions: number;
+    resolved_suggestions: number;
+    published_routes: number;
+    saved_trips_count: number;
+    translation_coverage: {
+      published_knowledge: number;
+      ar_published: number;
+      en_published: number;
+    };
+    by_kind: Array<{
+      kind_code: string;
+      kind_title_fa: string;
+      total: number;
+      published: number;
+      stale: number;
+    }>;
+  };
+  zero_result_searches?: Array<{
+    id: number;
+    query_text: string;
+    locale: string;
+    layer_filter: string;
+    kind_code: string;
+    hit_count: number;
+    last_searched_at: string;
+  }>;
 }
 
 export function AnalyticsReportsTab({
@@ -1142,7 +1174,7 @@ export function AnalyticsReportsTab({
     void load(f, today);
   };
 
-  const downloadExport = async (section: 'revenue' | 'staff' | 'sources' | 'expiring') => {
+  const downloadExport = async (section: 'revenue' | 'staff' | 'sources' | 'expiring' | 'zero_results' | 'knowledge') => {
     const token = getAccessToken();
     const res = await fetch(
       `/api/admin/analytics/export?section=${section}&from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`,
@@ -1190,6 +1222,8 @@ export function AnalyticsReportsTab({
             ['staff', 'خروجی CSV عملکرد کارشناسان'],
             ['sources', 'خروجی CSV منابع لید'],
             ['expiring', 'خروجی CSV پلن‌های در حال انقضا'],
+            ['knowledge', 'خروجی CSV مرجع دانش'],
+            ['zero_results', 'خروجی CSV جست‌وجوهای بی‌نتیجه'],
           ] as const).map(([sec, label]) => (
             <button
               key={sec}
@@ -1321,6 +1355,89 @@ export function AnalyticsReportsTab({
               </table>
             </div>
           </section>
+
+          {report.knowledge_metrics && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">شاخص‌های مرجع دانش، ترجمه و زندگی شهر (لایه ۱ و ۳)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  پوشش راستی‌آزمایی محتوای مرجع شهر قم، وضعیت ترجمه عربی/انگلیسی، پیشنهادهای شهروندان و مسیرهای گردش.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs tabular-nums">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">مکان‌های مرجع دانش (منتشر / کل)</div>
+                  <div className="text-lg font-extrabold text-teal-800 mt-1">
+                    {faNum(report.knowledge_metrics.published_count || 0)} / {faNum(report.knowledge_metrics.total_knowledge_places || 0)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">نیازمند راستی‌آزمایی مجدد (&gt;۱۲ ماه)</div>
+                  <div className="text-lg font-extrabold text-amber-700 mt-1">
+                    {faNum(report.knowledge_metrics.stale_over_12m_count || 0)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">پوشش ترجمه منتشرشده (عربی / انگلیسی)</div>
+                  <div className="text-lg font-extrabold text-slate-900 mt-1">
+                    {faNum(report.knowledge_metrics.translation_coverage.ar_published || 0)} / {faNum(report.knowledge_metrics.translation_coverage.en_published || 0)}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-slate-500">مسیرهای گردش / سفرهای ذخیره‌شده</div>
+                  <div className="text-lg font-extrabold text-slate-900 mt-1">
+                    {faNum(report.knowledge_metrics.published_routes || 0)} / {faNum(report.knowledge_metrics.saved_trips_count || 0)}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {report.zero_result_searches && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">گزارش شکاف محتوا (جست‌وجوهای بی‌نتیجه کاربران)</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    عبارت‌هایی که کاربران در کجاقم جست‌وجو کرده‌اند اما نتیجه‌ای نداشته؛ راهنمای مستقیم برای تحریریه و تیم فروش.
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-right tabular-nums">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="py-2 px-2">عبارت جست‌وجو</th>
+                      <th className="py-2 px-2">زبان</th>
+                      <th className="py-2 px-2">لایه / نوع</th>
+                      <th className="py-2 px-2">تعداد تکرار</th>
+                      <th className="py-2 px-2">آخرین جست‌وجو</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {report.zero_result_searches.map((zr) => (
+                      <tr key={zr.id}>
+                        <td className="py-2 px-2 font-bold text-slate-900">{zr.query_text}</td>
+                        <td className="py-2 px-2 font-mono uppercase">{zr.locale}</td>
+                        <td className="py-2 px-2 text-slate-500">
+                          {zr.layer_filter || 'همه'}{zr.kind_code ? ` / ${zr.kind_code}` : ''}
+                        </td>
+                        <td className="py-2 px-2 font-extrabold text-amber-800">{faNum(zr.hit_count)}</td>
+                        <td className="py-2 px-2 text-slate-500">{formatJalaliDate(zr.last_searched_at)}</td>
+                      </tr>
+                    ))}
+                    {report.zero_result_searches.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-500">
+                          تاکنون جست‌وجوی بی‌نتیجه‌ای ثبت نشده است.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

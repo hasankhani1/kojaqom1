@@ -4,6 +4,7 @@ import { Calendar, Check, Clock, MapPin } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { apiFetch, createIdempotencyKey, faDate, faNum, faPrice, PlaceSummary } from '../lib/api';
 import { LeafletMap } from '../components/LeafletMap';
+import { CaptchaPayload, DualCaptchaField, EMPTY_CAPTCHA_PAYLOAD } from '../components/DualCaptchaField';
 
 export function MagazineEventsPage() {
   const [tab, setTab] = useState<'articles' | 'events' | 'collections'>('articles');
@@ -254,6 +255,8 @@ export function SubmitPlacePage() {
     lat: 34.6416,
     lng: 50.8789,
   });
+  const [captcha, setCaptcha] = useState<CaptchaPayload>(EMPTY_CAPTCHA_PAYLOAD);
+  const [captchaReset, setCaptchaReset] = useState(0);
   const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -267,12 +270,15 @@ export function SubmitPlacePage() {
       const res = await apiFetch<{ message: string }>('/api/leads', {
         method: 'POST',
         idempotencyKey: createIdempotencyKey('lead'),
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, ...captcha }),
       });
       setStatus({ type: 'ok', text: res.message });
       setForm((f) => ({ ...f, business_name: '', owner_name: '', phone: '', address: '', description: '' }));
+      setCaptcha(EMPTY_CAPTCHA_PAYLOAD);
+      setCaptchaReset((n) => n + 1);
     } catch (err) {
       setStatus({ type: 'err', text: err instanceof Error ? err.message : 'خطا در ثبت درخواست' });
+      setCaptchaReset((n) => n + 1);
     } finally {
       setSubmitting(false);
     }
@@ -423,6 +429,10 @@ export function SubmitPlacePage() {
             />
           </div>
 
+          <div className="sm:col-span-2">
+            <DualCaptchaField value={captcha} onChange={setCaptcha} resetSignal={captchaReset} />
+          </div>
+
           <div className="sm:col-span-2 flex flex-wrap items-center gap-4">
             <button
               type="submit"
@@ -447,6 +457,8 @@ export function ContactPage() {
   const { bootstrap } = useApp();
   const s = bootstrap?.settings;
   const [form, setForm] = useState({ name: '', contact_info: '', subject: '', message: '' });
+  const [captcha, setCaptcha] = useState<CaptchaPayload>(EMPTY_CAPTCHA_PAYLOAD);
+  const [captchaReset, setCaptchaReset] = useState(0);
   const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -456,12 +468,15 @@ export function ContactPage() {
       const res = await apiFetch<{ message: string }>('/api/contact', {
         method: 'POST',
         idempotencyKey: createIdempotencyKey('contact'),
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, ...captcha }),
       });
       setStatus({ type: 'ok', text: res.message });
       setForm({ name: '', contact_info: '', subject: '', message: '' });
+      setCaptcha(EMPTY_CAPTCHA_PAYLOAD);
+      setCaptchaReset((n) => n + 1);
     } catch (err) {
       setStatus({ type: 'err', text: err instanceof Error ? err.message : 'خطا در ارسال پیام' });
+      setCaptchaReset((n) => n + 1);
     }
   };
 
@@ -476,6 +491,7 @@ export function ContactPage() {
           </div>
           <input placeholder="موضوع پیام" value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
           <textarea required rows={4} placeholder="متن پیام شما *" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} className="w-full p-3 text-sm border border-slate-200 rounded-lg" />
+          <DualCaptchaField value={captcha} onChange={setCaptcha} resetSignal={captchaReset} />
           <div className="flex items-center gap-3">
             <button type="submit" className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg">
               ارسال پیام

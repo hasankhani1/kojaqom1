@@ -48,6 +48,8 @@ export interface AuthUser {
   owner_id: number | null;
   owner_blocked: boolean;
   portal_active: boolean;
+  steward_organization_id: number | null;
+  steward_organization_name: string | null;
 }
 
 export type TokenScope = 'full' | 'totp_setup' | 'totp_verify';
@@ -125,10 +127,12 @@ export function sha256(value: string): string {
 export function getUserById(userId: number): AuthUser | null {
   const row = db.prepare(`
     SELECT u.id, u.uuid, u.name, u.email, u.phone, u.mobile_e164, u.mobile_verified,
-           u.role, u.is_active, u.totp_enabled, u.jwt_version,
+           u.role, u.is_active, u.totp_enabled, u.jwt_version, u.steward_organization_id,
+           org.name_fa AS steward_organization_name,
            o.id AS owner_id, COALESCE(o.is_blocked, 0) AS owner_blocked, COALESCE(o.portal_active, 1) AS portal_active
     FROM users u
     LEFT JOIN owners o ON o.user_id = u.id
+    LEFT JOIN organizations org ON org.id = u.steward_organization_id
     WHERE u.id = ?
   `).get(userId) as
     | {
@@ -143,6 +147,8 @@ export function getUserById(userId: number): AuthUser | null {
         is_active: number;
         totp_enabled: number;
         jwt_version: number;
+        steward_organization_id: number | null;
+        steward_organization_name: string | null;
         owner_id: number | null;
         owner_blocked: number;
         portal_active: number;
@@ -172,6 +178,8 @@ export function getUserById(userId: number): AuthUser | null {
     owner_id: row.owner_id,
     owner_blocked: row.owner_blocked === 1,
     portal_active: row.portal_active === 1,
+    steward_organization_id: row.steward_organization_id ?? null,
+    steward_organization_name: row.steward_organization_name ?? null,
   };
 }
 

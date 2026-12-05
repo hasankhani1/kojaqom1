@@ -9,6 +9,8 @@ import {
   getCrmSystemSettings,
   getEntitlementMatrix,
   getSiteSettings,
+  HOMEPAGE_SECTION_KEYS,
+  HomepageSectionKey,
   logAudit,
   purgeExpiredAuditLogs,
   recomputePlaceRating,
@@ -44,13 +46,23 @@ import { crmPhase2Router } from './crmPhase2.ts';
 import { crmPhase3Router } from './crmPhase3.ts';
 import { crmPhase4Router } from './crmPhase4.ts';
 import { crmPhase5Router } from './crmPhase5.ts';
+import { crmPhase6Router } from './crmPhase6.ts';
+import { adminCityLifeRouter } from './cityLife.ts';
+import { adminFieldRegistryRouter } from './fieldRegistry.ts';
+import { adminKnowledgeRouter } from './knowledge.ts';
+import { adminThreeLayerOpsRouter } from './threeLayerOps.ts';
 
 export const adminRouter = Router();
 adminRouter.use(noStoreCache, requireAdmin);
+adminRouter.use(adminFieldRegistryRouter);
+adminRouter.use(adminKnowledgeRouter);
+adminRouter.use(adminCityLifeRouter);
+adminRouter.use(adminThreeLayerOpsRouter);
 adminRouter.use(crmPhase2Router);
 adminRouter.use(crmPhase3Router);
 adminRouter.use(crmPhase4Router);
 adminRouter.use(crmPhase5Router);
+adminRouter.use(crmPhase6Router);
 
 // ============================================================================
 // Dashboard Overview (any authenticated active staff with 2FA satisfied)
@@ -81,7 +93,8 @@ adminRouter.get('/overview', (req: AuthedRequest, res) => {
       (SELECT COUNT(*) FROM subscriptions WHERE status = 'active' AND ends_at > datetime('now')) AS active_subscriptions,
       (SELECT COUNT(*) FROM tasks WHERE status IN ('open', 'in_progress')) AS open_tasks,
       (SELECT COUNT(*) FROM contact_messages WHERE status = 'new') AS new_contacts,
-      (SELECT COUNT(*) FROM users WHERE role IN ('owner_admin','manager','sales','support','editor') AND is_active = 1) AS active_staff
+      (SELECT COUNT(*) FROM suggestions WHERE status IN ('submitted', 'in_review')) AS pending_suggestions,
+      (SELECT COUNT(*) FROM users WHERE role IN ('owner_admin','manager','content_manager','researcher','translator','media_editor','sales','support','editor') AND is_active = 1) AS active_staff
   `).get();
 
   const recentLogs = req.user!.permissions.includes('audit.read')
@@ -105,7 +118,16 @@ adminRouter.get('/rbac/matrix', requirePermission('user.read'), (req: AuthedRequ
 });
 
 const rbacUpdateSchema = z.object({
-  role: z.enum(['manager', 'sales', 'support', 'editor']),
+  role: z.enum([
+    'manager',
+    'content_manager',
+    'researcher',
+    'translator',
+    'media_editor',
+    'sales',
+    'support',
+    'editor',
+  ]),
   permissions: z.array(z.string()).max(100),
 });
 
@@ -137,19 +159,27 @@ adminRouter.put('/rbac/matrix', requireOwnerAdmin, (req: AuthedRequest, res) => 
   res.json({ ok: true, matrix: getFullRbacMatrix(db), message: `مجوزهای نقش «${parsed.data.role}» ذخیره شد.` });
 });
 
-// Staff User Management (STRICT protection against deleting or demoting owner_admin!)
+// Staff & Steward User Management (STRICT protection against deleting or demoting owner_admin!)
 adminRouter.get('/staff', requirePermission('user.read'), (_req, res) => {
   const rows = db.prepare(`
-    SELECT id, uuid, name, email, phone, role, is_active, totp_enabled, last_login_at, created_at
-    FROM users
-    WHERE role IN ('owner_admin', 'manager', 'sales', 'support', 'editor')
-    ORDER BY CASE role
+    SELECT u.id, u.uuid, u.name, u.email, u.phone, u.role, u.is_active, u.totp_enabled,
+           u.steward_organization_id, org.name_fa AS steward_organization_name,
+           u.last_login_at, u.created_at
+    FROM users u
+    LEFT JOIN organizations org ON org.id = u.steward_organization_id
+    WHERE u.role IN ('owner_admin', 'manager', 'content_manager', 'researcher', 'translator', 'media_editor', 'sales', 'support', 'editor', 'steward')
+    ORDER BY CASE u.role
       WHEN 'owner_admin' THEN 1
       WHEN 'manager' THEN 2
-      WHEN 'sales' THEN 3
-      WHEN 'support' THEN 4
-      WHEN 'editor' THEN 5
-      ELSE 6 END, id ASC
+      WHEN 'content_manager' THEN 3
+      WHEN 'researcher' THEN 4
+      WHEN 'translator' THEN 5
+      WHEN 'media_editor' THEN 6
+      WHEN 'sales' THEN 7
+      WHEN 'support' THEN 8
+      WHEN 'editor' THEN 9
+      WHEN 'steward' THEN 10
+      ELSE 11 END, u.id ASC
   `).all() as Array<Record<string, unknown>>;
 
   const items = rows.map((u) => ({
@@ -162,11 +192,25 @@ adminRouter.get('/staff', requirePermission('user.read'), (_req, res) => {
   res.json({ items });
 });
 
+const STAFF_OR_STEWARD_ROLES = [
+  'owner_admin',
+  'manager',
+  'content_manager',
+  'researcher',
+  'translator',
+  'media_editor',
+  'sales',
+  'support',
+  'editor',
+  'steward',
+] as const;
+
 const createStaffSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().email().max(150),
   password: z.string().min(10, 'رمز عبور کارکنان باید حداقل ۱۰ کاراکتر باشد.').max(128),
-  role: z.enum(['owner_admin', 'manager', 'sales', 'support', 'editor']),
+  role: z.enum(STAFF_OR_STEWARD_ROLES),
+  steward_organization_id: z.number().int().positive().nullable().optional(),
 });
 
 adminRouter.post('/staff', requirePermission('user.manage'), (req: AuthedRequest, res) => {
@@ -182,6 +226,20 @@ adminRouter.post('/staff', requirePermission('user.manage'), (req: AuthedRequest
     return;
   }
 
+  let stewardOrgId: number | null = null;
+  if (parsed.data.role === 'steward') {
+    if (!parsed.data.steward_organization_id) {
+      res.status(400).json({ error: 'برای نقش متولی (steward) انتخاب نهاد متولی الزامی است.' });
+      return;
+    }
+    const org = db.prepare('SELECT id FROM organizations WHERE id = ?').get(parsed.data.steward_organization_id);
+    if (!org) {
+      res.status(404).json({ error: 'نهاد متولی انتخاب‌شده یافت نشد.' });
+      return;
+    }
+    stewardOrgId = parsed.data.steward_organization_id;
+  }
+
   const email = parsed.data.email.toLowerCase();
   const exists = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
   if (exists) {
@@ -192,9 +250,9 @@ adminRouter.post('/staff', requirePermission('user.manage'), (req: AuthedRequest
   const uuid = crypto.randomUUID();
   const pwHash = hashPassword(parsed.data.password);
   const info = db.prepare(`
-    INSERT INTO users (uuid, name, email, phone, password_hash, role, is_active, totp_enabled)
-    VALUES (?, ?, ?, '', ?, ?, 1, 0)
-  `).run(uuid, parsed.data.name, email, pwHash, parsed.data.role);
+    INSERT INTO users (uuid, name, email, phone, password_hash, role, steward_organization_id, is_active, totp_enabled)
+    VALUES (?, ?, ?, '', ?, ?, ?, 1, 0)
+  `).run(uuid, parsed.data.name, email, pwHash, parsed.data.role, stewardOrgId);
 
   logAudit({
     actorUserId: req.user!.id,
@@ -204,7 +262,7 @@ adminRouter.post('/staff', requirePermission('user.manage'), (req: AuthedRequest
     refType: 'user',
     refId: uuid,
     details: `ایجاد کارمند ${parsed.data.name} با نقش ${parsed.data.role}`,
-    diff: { email, role: parsed.data.role },
+    diff: { email, role: parsed.data.role, steward_organization_id: stewardOrgId },
     ip: getClientIp(req),
   });
 
@@ -217,7 +275,8 @@ adminRouter.post('/staff', requirePermission('user.manage'), (req: AuthedRequest
 });
 
 const updateStaffSchema = z.object({
-  role: z.enum(['owner_admin', 'manager', 'sales', 'support', 'editor']).optional(),
+  role: z.enum(STAFF_OR_STEWARD_ROLES).optional(),
+  steward_organization_id: z.number().int().positive().nullable().optional(),
   is_active: z.boolean().optional(),
   reset_2fa: z.boolean().optional(),
   revoke_sessions: z.boolean().optional(),
@@ -237,7 +296,7 @@ adminRouter.patch('/staff/:id', requirePermission('user.manage'), (req: AuthedRe
     | { id: number; uuid: string; name: string; email: string; role: string; is_active: number; totp_enabled: number }
     | undefined;
 
-  if (!target || !STAFF_ROLES.includes(normalizeRole(target.role) as (typeof STAFF_ROLES)[number])) {
+  if (!target || (!STAFF_ROLES.includes(normalizeRole(target.role) as (typeof STAFF_ROLES)[number]) && normalizeRole(target.role) !== 'steward')) {
     res.status(404).json({ error: 'حساب کارمند یافت نشد.' });
     return;
   }
@@ -273,7 +332,23 @@ adminRouter.patch('/staff/:id', requirePermission('user.manage'), (req: AuthedRe
   const nextRole = parsed.data.role || currentRole;
   const nextActive = parsed.data.is_active !== undefined ? (parsed.data.is_active ? 1 : 0) : target.is_active;
 
-  db.prepare('UPDATE users SET role = ?, is_active = ? WHERE id = ?').run(nextRole, nextActive, targetId);
+  if (parsed.data.steward_organization_id !== undefined) {
+    if (parsed.data.steward_organization_id !== null) {
+      const org = db.prepare('SELECT id FROM organizations WHERE id = ?').get(parsed.data.steward_organization_id);
+      if (!org) {
+        res.status(404).json({ error: 'نهاد متولی انتخاب‌شده یافت نشد.' });
+        return;
+      }
+    }
+    db.prepare('UPDATE users SET role = ?, is_active = ?, steward_organization_id = ? WHERE id = ?').run(
+      nextRole,
+      nextActive,
+      parsed.data.steward_organization_id,
+      targetId
+    );
+  } else {
+    db.prepare('UPDATE users SET role = ?, is_active = ? WHERE id = ?').run(nextRole, nextActive, targetId);
+  }
 
   if (parsed.data.reset_2fa) {
     db.prepare(`
@@ -437,7 +512,7 @@ adminRouter.get('/system-settings', requirePermission('settings.read'), (_req, r
 });
 
 const crmSystemSettingsSchema = z.object({
-  default_locale: z.enum(['fa', 'en']).optional(),
+  default_locale: z.enum(['fa', 'ar', 'en']).optional(),
   payment_default_gateway: z.enum(['zarinpal', 'zibal']).optional(),
   payment_sandbox_mode: z.boolean().optional(),
   sms_provider: z.enum(['kavenegar', 'melipayamak', 'farazsms', 'ghasedak', 'custom_http']).optional(),
@@ -878,7 +953,15 @@ adminRouter.get('/settings', requirePermission('settings.read'), (_req, res) => 
 adminRouter.put('/settings', requirePermission('settings.manage'), (req: AuthedRequest, res) => {
   if (req.body?.site_settings && typeof req.body.site_settings === 'object') {
     const current = getSiteSettings();
-    setSetting('site_settings', { ...current, ...req.body.site_settings });
+    const incoming = { ...req.body.site_settings };
+    if (Array.isArray(incoming.homepage_section_order)) {
+      const allowed = new Set<string>(HOMEPAGE_SECTION_KEYS);
+      const filtered = Array.from(
+        new Set(incoming.homepage_section_order.filter((k: unknown): k is HomepageSectionKey => typeof k === 'string' && allowed.has(k)))
+      );
+      incoming.homepage_section_order = filtered.length > 0 ? filtered : [...HOMEPAGE_SECTION_KEYS];
+    }
+    setSetting('site_settings', { ...current, ...incoming });
   }
   if (req.body?.entitlements && typeof req.body.entitlements === 'object') {
     const current = getEntitlementMatrix();

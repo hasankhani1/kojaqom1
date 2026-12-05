@@ -11,6 +11,9 @@ export const WEBHOOK_EVENT_TYPES = [
   { key: 'subscription.expiring', label_fa: 'نزدیک شدن به انقضای پلن (۷/۳/۱ روز)' },
   { key: 'ticket.unanswered', label_fa: 'تیکت بی‌پاسخ مانده' },
   { key: 'task.created', label_fa: 'ایجاد وظیفه پیگیری' },
+  { key: 'suggestion.submitted', label_fa: 'ثبت پیشنهاد اصلاح مردمی یا متولی' },
+  { key: 'content.published', label_fa: 'انتشار محتوای جدید در مرجع دانش' },
+  { key: 'content.stale', label_fa: 'هشدار نیاز به راستی‌آزمایی مجدد (>۱۲ ماه)' },
 ] as const;
 
 export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number]['key'];

@@ -1,0 +1,376 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "KojaQom 3-Layer Comprehensive Qom City Platform API",
+    "version": "4.0.0",
+    "description": "API جامع سه لایه پلتفرم شهر قم (کجاقم): ۱) مرجع دانش شهر و گردش‌کار تحریریه سه‌زبانه، ۲) بستر کسب‌وکار، CRM فروش و پرداخت زرین‌پال/زیبال، ۳) زندگی شهر، مسیرها، تقویم چندگانه، پیشنهادهای مردمی و درگاه متولیان."
+  },
+  "servers": [
+    { "url": "/", "description": "Current Host" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "refreshCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "kq_refresh"
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "error": { "type": "string" },
+          "code": { "type": "string" }
+        },
+        "required": ["error"]
+      },
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "ok": { "type": "boolean" },
+          "status": { "type": "string", "enum": ["healthy", "degraded"] },
+          "service": { "type": "string" },
+          "version": { "type": "string" },
+          "timestamp_utc": { "type": "string", "format": "date-time" },
+          "uptime_sec": { "type": "integer" },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "database": { "type": "string" },
+              "storage": { "type": "string" }
+            }
+          }
+        }
+      },
+      "CaptchaPayload": {
+        "type": "object",
+        "properties": {
+          "_hp": { "type": "string", "description": "Hidden honeypot field (must remain empty)" },
+          "hcaptcha_token": { "type": "string" },
+          "captcha_challenge_id": { "type": "string", "format": "uuid" },
+          "captcha_answer": { "type": "string" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": ["Operations"],
+        "summary": "Service health check probe",
+        "responses": {
+          "200": { "description": "Healthy", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthResponse" } } } },
+          "503": { "description": "Degraded" }
+        }
+      }
+    },
+    "/api/bootstrap": {
+      "get": {
+        "tags": ["Public"],
+        "summary": "Initial storefront configuration, categories, neighborhoods, map tile config & dual CAPTCHA status",
+        "responses": { "200": { "description": "Bootstrap payload" } }
+      }
+    },
+    "/api/captcha/config": {
+      "get": {
+        "tags": ["Public"],
+        "summary": "Public dual CAPTCHA configuration (never exposes secret keys)",
+        "responses": { "200": { "description": "CAPTCHA configuration" } }
+      }
+    },
+    "/api/captcha/challenge": {
+      "post": {
+        "tags": ["Public"],
+        "summary": "Issue single-use internal CAPTCHA challenge",
+        "responses": { "200": { "description": "Issued challenge with UUID and prompt" } }
+      }
+    },
+    "/api/places": {
+      "get": {
+        "tags": ["Public"],
+        "summary": "Search places with bounding-box + Haversine geo filter and SQL cursor pagination",
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "type", "in": "query", "schema": { "type": "string", "enum": ["physical", "online", "business", "landmark", "service", "online_business"] } },
+          { "name": "category", "in": "query", "schema": { "type": "string" } },
+          { "name": "neighborhood", "in": "query", "schema": { "type": "string" } },
+          { "name": "lat", "in": "query", "schema": { "type": "number" } },
+          { "name": "lng", "in": "query", "schema": { "type": "number" } },
+          { "name": "radius_km", "in": "query", "schema": { "type": "number", "minimum": 0.2, "maximum": 50 } },
+          { "name": "min_lat", "in": "query", "schema": { "type": "number" } },
+          { "name": "max_lat", "in": "query", "schema": { "type": "number" } },
+          { "name": "min_lng", "in": "query", "schema": { "type": "number" } },
+          { "name": "max_lng", "in": "query", "schema": { "type": "number" } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["featured", "rating", "newest", "views", "distance"] } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 48 } }
+        ],
+        "responses": { "200": { "description": "Paginated places with next_cursor and has_more" } }
+      }
+    },
+    "/api/places/map": {
+      "get": {
+        "tags": ["Public"],
+        "summary": "Geo-filtered map pins (bounding box and radius)",
+        "responses": { "200": { "description": "Map marker items" } }
+      }
+    },
+    "/api/places/{slug}": {
+      "get": {
+        "tags": ["Public"],
+        "summary": "Place detail lookup by slug, public UUID, or ID",
+        "parameters": [{ "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Place detail payload" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/leads": {
+      "post": {
+        "tags": ["Public"],
+        "summary": "Submit new business lead (protected by honeypot + dual CAPTCHA + rate limit)",
+        "responses": { "201": { "description": "Lead created" }, "400": { "description": "Validation or CAPTCHA error" } }
+      }
+    },
+    "/api/contact": {
+      "post": {
+        "tags": ["Public"],
+        "summary": "Submit public contact message (protected by honeypot + dual CAPTCHA)",
+        "responses": { "201": { "description": "Contact recorded" } }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Staff & citizen email + Argon2id password login (returns 2FA challenge when required)",
+        "responses": { "200": { "description": "Access token or TOTP 2FA challenge" } }
+      }
+    },
+    "/api/auth/otp/request": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Request 6-digit SMS OTP for business owners (requires real SMS provider key)",
+        "responses": { "200": { "description": "Uniform timing/text response" }, "503": { "description": "SMS provider not configured" } }
+      }
+    },
+    "/api/auth/otp/verify": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Verify 6-digit SMS OTP with constant-time comparison and attempt limit",
+        "responses": { "200": { "description": "Owner session established" } }
+      }
+    },
+    "/api/auth/2fa/verify": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Complete mandatory TOTP 2FA login challenge for privileged staff",
+        "responses": { "200": { "description": "Full access token issued" } }
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "summary": "Rotate HttpOnly refresh token with CSRF verification",
+        "security": [{ "refreshCookie": [] }],
+        "responses": { "200": { "description": "New access token" } }
+      }
+    },
+    "/api/user/data-export": {
+      "get": {
+        "tags": ["DSAR"],
+        "summary": "Authenticated user self-service personal data export (JSON)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "JSON bundle of user data" } }
+      }
+    },
+    "/api/user/data-delete": {
+      "post": {
+        "tags": ["DSAR"],
+        "summary": "Authenticated user self-service account erasure & anonymization",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Account anonymized and sessions revoked" } }
+      }
+    },
+    "/api/portal/billing/initiate": {
+      "post": {
+        "tags": ["Portal Billing"],
+        "summary": "Initiate real Zarinpal or Zibal checkout using server-side plan price",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Gateway redirect URL" }, "503": { "description": "Payment gateway key not configured" } }
+      }
+    },
+    "/api/payments/callback/{gateway}": {
+      "get": {
+        "tags": ["Portal Billing"],
+        "summary": "HMAC-signed one-time payment gateway verification callback with atomic subscription activation",
+        "parameters": [{ "name": "gateway", "in": "path", "required": true, "schema": { "type": "string", "enum": ["zarinpal", "zibal"] } }],
+        "responses": { "302": { "description": "Redirect to owner portal with verified status" } }
+      }
+    },
+    "/api/attachments/{id}": {
+      "get": {
+        "tags": ["Support"],
+        "summary": "Authenticated attachment download stored outside webroot (RBAC + IDOR verified)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "Binary attachment stream" }, "403": { "description": "Forbidden" } }
+      }
+    },
+    "/api/admin/leads": {
+      "get": {
+        "tags": ["CRM Admin"],
+        "summary": "List CRM leads with pipeline stages, scores, and filters (lead.read)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Leads list" } }
+      }
+    },
+    "/api/admin/analytics/reports": {
+      "get": {
+        "tags": ["CRM Admin"],
+        "summary": "3-layer analytics: conversion funnel, revenue, staff KPIs, ticket FRT, expiring plans, knowledge verification/translation coverage & zero-result search gaps (report.view)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "3-Layer Analytics report payload" } }
+      }
+    },
+    "/api/admin/approvals/unified": {
+      "get": {
+        "tags": ["3-Layer Operations"],
+        "summary": "RBAC-scoped unified approval inbox combining suggestions, knowledge reviews, user reviews, branches, claims, and violation reports",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "type", "in": "query", "schema": { "type": "string", "enum": ["suggestion", "knowledge_review", "review", "branch", "claim", "report"] } }
+        ],
+        "responses": { "200": { "description": "Permission-filtered unified approval queue" } }
+      }
+    },
+    "/api/admin/approvals/quick-decide": {
+      "post": {
+        "tags": ["3-Layer Operations"],
+        "summary": "Inline RBAC-checked approve/reject action from Unified Approval Queue with mandatory reject reason and immutable audit log",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Decision recorded" }, "400": { "description": "Missing reject reason or checklist required" }, "403": { "description": "Insufficient queue permission" } }
+      }
+    },
+    "/api/events/{slug}": {
+      "get": {
+        "tags": ["City Life"],
+        "summary": "Single published event detail with Jalali/Hijri/Gregorian dates and occurrences",
+        "parameters": [{ "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Event detail" }, "404": { "description": "Event not found" } }
+      }
+    },
+    "/api/events/{slug}/ics": {
+      "get": {
+        "tags": ["City Life"],
+        "summary": "Download RFC 5545 .ics calendar invite for a published Qom event",
+        "parameters": [{ "name": "slug", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "text/calendar .ics stream" }, "404": { "description": "Event not found" } }
+      }
+    },
+    "/api/admin/command-search": {
+      "get": {
+        "tags": ["3-Layer Operations"],
+        "summary": "RBAC-scoped global staff Ctrl+K command search across places, leads, suggestions, owners, and routes",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "q", "in": "query", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Grouped staff search results" } }
+      }
+    },
+    "/api/field-registry": {
+      "get": {
+        "tags": ["Knowledge & Registry"],
+        "summary": "Dynamic Field Registry tree (place kinds, subkinds, and typed field definitions)",
+        "responses": { "200": { "description": "Field registry tree" } }
+      }
+    },
+    "/api/routes": {
+      "get": {
+        "tags": ["City Life"],
+        "summary": "List published curated Qom routes with stops and estimated distance/duration",
+        "responses": { "200": { "description": "Published routes list" } }
+      }
+    },
+    "/api/trips": {
+      "post": {
+        "tags": ["City Life"],
+        "summary": "Save custom interactive Qom trip plan with shareable link",
+        "responses": { "201": { "description": "Saved trip with share_code" } }
+      }
+    },
+    "/api/events/calendar": {
+      "get": {
+        "tags": ["City Life"],
+        "summary": "Multi-calendar Qom events (Jalali / Hijri / Gregorian) with structured occurrences",
+        "responses": { "200": { "description": "Calendar events and today triple" } }
+      }
+    },
+    "/api/suggestions": {
+      "post": {
+        "tags": ["City Life"],
+        "summary": "Submit public suggestion or correction (dual CAPTCHA + honeypot + tracking code)",
+        "responses": { "201": { "description": "Suggestion submitted with tracking_code" } }
+      }
+    },
+    "/api/track/{trackingCode}": {
+      "get": {
+        "tags": ["City Life"],
+        "summary": "Privacy-safe public status tracking for a submitted suggestion",
+        "parameters": [{ "name": "trackingCode", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Privacy-safe tracking status" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/steward/places/{placeId}/suggestions": {
+      "post": {
+        "tags": ["Steward Portal"],
+        "summary": "Submit official institutional steward correction proposal (strict organization IDOR guard, never direct publish)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "placeId", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "201": { "description": "Steward proposal submitted" }, "403": { "description": "Forbidden" } }
+      }
+    },
+    "/api/admin/ops/backups": {
+      "get": {
+        "tags": ["Operations"],
+        "summary": "List SQLite backups (settings.manage)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Backup list" } }
+      },
+      "post": {
+        "tags": ["Operations"],
+        "summary": "Create online atomic SQLite backup (owner_admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "201": { "description": "Backup created" } }
+      }
+    },
+    "/api/admin/ops/purge": {
+      "post": {
+        "tags": ["Operations"],
+        "summary": "Preview or execute data retention purge respecting 90-day audit immutability (owner_admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "responses": { "200": { "description": "Purge counts" } }
+      }
+    },
+    "/api/admin/ops/dsar/users/{id}/export": {
+      "get": {
+        "tags": ["DSAR"],
+        "summary": "Admin DSAR export for a user (user.manage)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "User DSAR bundle" } }
+      }
+    },
+    "/api/admin/ops/dsar/users/{id}/anonymize": {
+      "post": {
+        "tags": ["DSAR"],
+        "summary": "Admin DSAR anonymization for a non-owner_admin user (owner_admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "User anonymized" } }
+      }
+    }
+  }
+}

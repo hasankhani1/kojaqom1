@@ -71,3 +71,17 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .print\:hidden {
+    display: none !important;
+  }
+  a {
+    text-decoration: none !important;
+  }
+}
+

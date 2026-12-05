@@ -4,6 +4,7 @@ import {
   AuthUser,
   Category,
   EntitlementTier,
+  FieldRegistryKind,
   Neighborhood,
   setAccessToken,
   silentRefresh,
@@ -29,16 +30,31 @@ export interface SiteSettings {
   terms_body: string;
   primary_color: string;
   copyright_text: string;
+  homepage_section_order?: string[];
 }
 
 export interface BootstrapData {
   settings: SiteSettings;
+  map_config?: {
+    tile_url: string;
+    attribution: string;
+  };
+  captcha?: {
+    provider: 'internal' | 'hcaptcha';
+    fallback_policy: 'fallback_to_internal' | 'fail_closed' | 'fail_open';
+    hcaptcha_site_key: string | null;
+    hcaptcha_ready: boolean;
+    effective_mode: 'hcaptcha' | 'internal';
+  };
   entitlements: Record<string, EntitlementTier>;
   categories: Category[];
   neighborhoods: Neighborhood[];
+  kinds: FieldRegistryKind[];
   stats: {
     physical_count: number;
     online_count: number;
+    knowledge_count?: number;
+    events_count?: number;
     active_offers_count: number;
     reviews_count: number;
   };
@@ -85,9 +101,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const data = await apiFetch<BootstrapData & { user: AuthUser | null }>('/api/bootstrap');
     setBootstrap({
       settings: data.settings,
+      map_config: data.map_config,
+      captcha: data.captcha,
       entitlements: data.entitlements,
       categories: data.categories,
       neighborhoods: data.neighborhoods,
+      kinds: data.kinds || [],
       stats: data.stats,
       adminSetupRequired: data.adminSetupRequired,
     });

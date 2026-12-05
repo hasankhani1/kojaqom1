@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from './db.ts';
+import { listStaleKnowledgePlaces } from './knowledge.ts';
 import { enqueueSms, processSmsQueue, renderSmsTemplate } from './sms.ts';
 import { enqueueWebhookEvent, processWebhookDeliveries } from './webhooks.ts';
 
@@ -9,6 +10,9 @@ export const AUTOMATION_TRIGGER_EVENTS = [
   { key: 'subscription.expiring', label_fa: 'نزدیک شدن به انقضای پلن (۷ / ۳ / ۱ روز قبل)' },
   { key: 'ticket.unanswered', label_fa: 'تیکت بی‌پاسخ مانده است' },
   { key: 'payment.succeeded', label_fa: 'پرداخت اشتراک با موفقیت انجام شد' },
+  { key: 'suggestion.submitted', label_fa: 'پیشنهاد مردمی یا متولی ثبت شد' },
+  { key: 'content.published', label_fa: 'محتوای مرجع دانش منتشر شد' },
+  { key: 'content.stale', label_fa: 'محتوای دانش بیش از ۱۲ ماه راستی‌آزمایی نشده' },
 ] as const;
 
 export type AutomationTriggerEvent = (typeof AUTOMATION_TRIGGER_EVENTS)[number]['key'];
@@ -23,6 +27,8 @@ export interface AutomationConditions {
   min_amount_toman?: number;
   category_id?: number;
   neighborhood_id?: number;
+  submitter_type?: string;
+  kind_code?: string;
 }
 
 export type AutomationAction =
@@ -40,7 +46,7 @@ export type AutomationAction =
 
 export interface CrmDomainEvent {
   eventType: AutomationTriggerEvent;
-  entityType: 'lead' | 'owner' | 'place' | 'subscription' | 'ticket' | 'transaction' | 'general';
+  entityType: 'lead' | 'owner' | 'place' | 'subscription' | 'ticket' | 'transaction' | 'suggestion' | 'general';
   entityId: string | number;
   dedupeScope?: string;
   recipientPhone?: string;
@@ -88,6 +94,8 @@ export function evaluateAutomationConditions(
 
   if (cond.category_id && Number(payload.category_id || 0) !== Number(cond.category_id)) return false;
   if (cond.neighborhood_id && Number(payload.neighborhood_id || 0) !== Number(cond.neighborhood_id)) return false;
+  if (cond.submitter_type && String(payload.submitter_type || '') !== cond.submitter_type) return false;
+  if (cond.kind_code && String(payload.kind_code || '') !== cond.kind_code) return false;
 
   return true;
 }
@@ -247,11 +255,13 @@ export function emitCrmEvent(event: CrmDomainEvent): {
 export async function runScheduledAutomationCycle(): Promise<{
   expiringMatches: number;
   unansweredTicketMatches: number;
+  staleKnowledgeMatches: number;
   sms: { processed: number; sent: number; retried: number; failed: number };
   webhooks: { processed: number; delivered: number; retried: number; failed: number; blockedSsrf: number };
 }> {
   let expiringMatches = 0;
   let unansweredTicketMatches = 0;
+  let staleKnowledgeMatches = 0;
 
   // 1) Scan active subscriptions expiring within 1..7 days (specifically 7, 3, 1 day windows)
   const expiringSubs = db.prepare(`
@@ -349,11 +359,33 @@ export async function runScheduledAutomationCycle(): Promise<{
     if (res.rulesExecuted > 0 || res.webhooksQueued > 0) unansweredTicketMatches++;
   }
 
+  // 2b) Scan published knowledge places whose verification is older than 12 months (>365 days)
+  const monthTag = new Date().toISOString().slice(0, 7);
+  const stalePlaces = listStaleKnowledgePlaces(db);
+  for (const sp of stalePlaces) {
+    const placeId = Number(sp.id);
+    const res = emitCrmEvent({
+      eventType: 'content.stale',
+      entityType: 'place',
+      entityId: placeId,
+      dedupeScope: `stale:${placeId}:${monthTag}`,
+      payload: {
+        place_id: placeId,
+        place_slug: String(sp.slug || ''),
+        place_title: String(sp.title || ''),
+        kind_code: String(sp.kind_code || ''),
+        kind_title_fa: String(sp.kind_title_fa || ''),
+        last_verified_at: sp.last_verified_at ? String(sp.last_verified_at) : 'هرگز',
+      },
+    });
+    if (res.rulesExecuted > 0 || res.webhooksQueued > 0) staleKnowledgeMatches++;
+  }
+
   // 3) Flush SMS & Webhook queues
   const sms = await processSmsQueue(25);
   const webhooks = await processWebhookDeliveries(25);
 
-  return { expiringMatches, unansweredTicketMatches, sms, webhooks };
+  return { expiringMatches, unansweredTicketMatches, staleKnowledgeMatches, sms, webhooks };
 }
 
 let workerTimer: NodeJS.Timeout | null = null;

@@ -375,7 +375,7 @@ crmPhase5Router.get('/automations', requirePermission('automation.manage'), (_re
   const templates = db.prepare('SELECT code, title FROM sms_templates WHERE is_active = 1 ORDER BY id ASC').all();
   const webhooks = db.prepare('SELECT id, title FROM webhooks WHERE is_active = 1 ORDER BY title ASC').all();
   const staff = db
-    .prepare(`SELECT id, name, role FROM users WHERE role IN ('owner_admin', 'manager', 'sales', 'support', 'editor') AND is_active = 1 ORDER BY name ASC`)
+    .prepare(`SELECT id, name, role FROM users WHERE role IN ('owner_admin', 'manager', 'content_manager', 'researcher', 'translator', 'media_editor', 'sales', 'support', 'editor') AND is_active = 1 ORDER BY name ASC`)
     .all();
 
   res.json({
@@ -413,6 +413,8 @@ const automationRuleSchema = z.object({
       days_before_expiry: z.coerce.number().int().refine((v) => [1, 3, 7].includes(v), 'بازه انقضا باید ۷، ۳ یا ۱ روز باشد.').optional(),
       unanswered_hours: z.coerce.number().int().min(1).max(720).optional(),
       min_amount_toman: z.coerce.number().int().min(0).optional(),
+      submitter_type: z.enum(['public', 'steward']).optional(),
+      kind_code: z.string().trim().max(60).optional(),
     })
     .optional()
     .default({}),
@@ -805,7 +807,7 @@ function buildAnalyticsReport(fromRaw: unknown, toRaw: unknown) {
       (SELECT COUNT(*) FROM tasks tk WHERE tk.assigned_to = u.id AND tk.status IN ('open', 'in_progress')) AS tasks_open,
       (SELECT COUNT(*) FROM ticket_messages tm WHERE tm.sender_user_id = u.id AND tm.sender_role = 'admin' AND substr(replace(tm.created_at, 'T', ' '), 1, 19) BETWEEN ? AND ?) AS ticket_replies
     FROM users u
-    WHERE u.role IN ('owner_admin', 'manager', 'sales', 'support', 'editor')
+    WHERE u.role IN ('owner_admin', 'manager', 'content_manager', 'researcher', 'translator', 'media_editor', 'sales', 'support', 'editor')
       AND u.is_active = 1
     ORDER BY won_leads DESC, tasks_done DESC, ticket_replies DESC
   `).all(
@@ -860,6 +862,68 @@ function buildAnalyticsReport(fromRaw: unknown, toRaw: unknown) {
     LIMIT 60
   `).all();
 
+  // 7) 3-Layer Knowledge & City Life Metrics
+  const knowledgeSummary = db.prepare(`
+    SELECT
+      COUNT(*) AS total_knowledge_places,
+      SUM(CASE WHEN editorial_status = 'published' THEN 1 ELSE 0 END) AS published_count,
+      SUM(CASE WHEN editorial_status = 'in_review' THEN 1 ELSE 0 END) AS in_review_count,
+      SUM(CASE WHEN editorial_status IN ('draft', 'in_research', 'approved') THEN 1 ELSE 0 END) AS in_progress_count,
+      SUM(CASE WHEN editorial_status = 'published' AND (last_verified_at IS NULL OR last_verified_at < datetime('now', '-365 days')) THEN 1 ELSE 0 END) AS stale_over_12m_count
+    FROM places
+    WHERE content_layer = 'knowledge'
+  `).get() as {
+    total_knowledge_places: number;
+    published_count: number;
+    in_review_count: number;
+    in_progress_count: number;
+    stale_over_12m_count: number;
+  };
+
+  const translationCoverage = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM places WHERE content_layer = 'knowledge' AND editorial_status = 'published') AS published_knowledge,
+      (SELECT COUNT(DISTINCT pt.place_id) FROM place_translations pt INNER JOIN places p ON p.id = pt.place_id WHERE p.content_layer = 'knowledge' AND p.editorial_status = 'published' AND pt.locale = 'ar' AND pt.status = 'published') AS ar_published,
+      (SELECT COUNT(DISTINCT pt.place_id) FROM place_translations pt INNER JOIN places p ON p.id = pt.place_id WHERE p.content_layer = 'knowledge' AND p.editorial_status = 'published' AND pt.locale = 'en' AND pt.status = 'published') AS en_published
+  `).get() as {
+    published_knowledge: number;
+    ar_published: number;
+    en_published: number;
+  };
+
+  const cityLifeCounts = db.prepare(`
+    SELECT
+      (SELECT COUNT(*) FROM suggestions WHERE status IN ('submitted', 'in_review')) AS pending_suggestions,
+      (SELECT COUNT(*) FROM suggestions WHERE status IN ('approved', 'applied')) AS resolved_suggestions,
+      (SELECT COUNT(*) FROM routes WHERE is_published = 1) AS published_routes,
+      (SELECT COUNT(*) FROM saved_trips) AS saved_trips_count
+  `).get() as {
+    pending_suggestions: number;
+    resolved_suggestions: number;
+    published_routes: number;
+    saved_trips_count: number;
+  };
+
+  const knowledgeByKind = db.prepare(`
+    SELECT pk.code AS kind_code, pk.title_fa AS kind_title_fa,
+           COUNT(p.id) AS total,
+           SUM(CASE WHEN p.editorial_status = 'published' THEN 1 ELSE 0 END) AS published,
+           SUM(CASE WHEN p.editorial_status = 'published' AND (p.last_verified_at IS NULL OR p.last_verified_at < datetime('now', '-365 days')) THEN 1 ELSE 0 END) AS stale
+    FROM place_kinds pk
+    LEFT JOIN places p ON p.kind_id = pk.id AND p.content_layer = 'knowledge'
+    WHERE pk.layer = 'knowledge'
+    GROUP BY pk.id
+    ORDER BY total DESC, pk.sort_order ASC
+  `).all();
+
+  // 8) Zero-Result Search Gap Insights (drives editorial & commercial growth priorities)
+  const zeroResultSearches = db.prepare(`
+    SELECT id, query_text, locale, layer_filter, kind_code, hit_count, last_searched_at
+    FROM search_zero_results
+    ORDER BY hit_count DESC, last_searched_at DESC
+    LIMIT 25
+  `).all();
+
   return {
     range: { from: range.fromDate, to: range.toDate },
     conversion: {
@@ -884,6 +948,13 @@ function buildAnalyticsReport(fromRaw: unknown, toRaw: unknown) {
       unanswered_open_tickets: unansweredTicketsCount,
     },
     expiring_plans: expiringPlans,
+    knowledge_metrics: {
+      ...knowledgeSummary,
+      translation_coverage: translationCoverage,
+      ...cityLifeCounts,
+      by_kind: knowledgeByKind,
+    },
+    zero_result_searches: zeroResultSearches,
   };
 }
 
@@ -923,6 +994,25 @@ crmPhase5Router.get('/analytics/export', requirePermission('report.view'), (req,
   } else if (section === 'sources') {
     headers = ['منبع جذب لید', 'تعداد کل', 'تبدیل‌شده / برنده'];
     rows = (report.breakdowns.by_source as Array<Record<string, unknown>>).map((b) => [b.source, b.total, b.won]);
+  } else if (section === 'zero_results') {
+    headers = ['عبارت جست‌وجوی بی‌نتیجه', 'زبان', 'فیلتر لایه', 'فیلتر نوع', 'تعداد تکرار', 'آخرین جست‌وجو (UTC)'];
+    rows = (report.zero_result_searches as Array<Record<string, unknown>>).map((z) => [
+      z.query_text,
+      z.locale,
+      z.layer_filter || 'همه',
+      z.kind_code || 'همه',
+      z.hit_count,
+      z.last_searched_at,
+    ]);
+  } else if (section === 'knowledge') {
+    headers = ['کد نوع', 'عنوان نوع در مرجع دانش', 'تعداد کل', 'منتشرشده', 'نیازمند بازبینی (>۱۲ ماه)'];
+    rows = (report.knowledge_metrics.by_kind as Array<Record<string, unknown>>).map((k) => [
+      k.kind_code,
+      k.kind_title_fa,
+      k.total,
+      k.published,
+      k.stale,
+    ]);
   } else {
     headers = ['تاریخ', 'تعداد تراکنش موفق', 'مبلغ کل (تومان)'];
     rows = (report.revenue.by_day as Array<Record<string, unknown>>).map((d) => [d.day, d.tx_count, d.amount_toman]);

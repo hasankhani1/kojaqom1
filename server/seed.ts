@@ -1,4 +1,7 @@
+import { seedCityLifeData } from './cityLife.ts';
 import { db, DEFAULT_ENTITLEMENTS, DEFAULT_SITE_SETTINGS, initSchema, setSetting } from './db.ts';
+import { seedFieldRegistryAndOrganizations } from './fieldRegistry.ts';
+import { seedKnowledgeLayerData } from './knowledge.ts';
 
 const STANDARD_HOURS = JSON.stringify({
   saturday: { open: '09:00', close: '22:30', closed: false },
@@ -750,4 +753,9 @@ export function seedIfEmpty(): void {
     5,
     p9
   );
+
+  // Backfill Field Registry kinds, Knowledge Layer, and City Life routes/events/collections on newly seeded places
+  seedFieldRegistryAndOrganizations(db);
+  seedKnowledgeLayerData(db);
+  seedCityLifeData(db);
 }

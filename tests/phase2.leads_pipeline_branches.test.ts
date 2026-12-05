@@ -392,12 +392,20 @@ describe('Phase 2 HTTP E2E: Branch Moderation Lifecycle & Ownership Claims', () 
   });
 
   it('creates structured ownership claim and atomically assigns owner upon admin approval', async () => {
+    const chRes = await apiJson('/api/captcha/challenge', { method: 'POST' });
+    assert.equal(chRes.status, 200);
+    const match = String(chRes.data.prompt_en || '').match(/(\d+)\s*([+-])\s*(\d+)/);
+    assert.ok(match, 'expected arithmetic prompt_en');
+    const answer = match![2] === '+' ? Number(match![1]) + Number(match![3]) : Number(match![1]) - Number(match![3]);
+
     const claimRes = await apiJson(`/api/places/${unclaimedPlaceId}/claim`, {
       method: 'POST',
       body: JSON.stringify({
         owner_name: 'محمدجواد عسگری',
         phone: '09129990001',
         notes: 'پروانه کسب به نام بنده است',
+        captcha_challenge_id: chRes.data.challenge_id,
+        captcha_answer: String(answer),
       }),
     });
     assert.equal(claimRes.status, 201);

@@ -1,0 +1,30 @@
+services:
+  kojaqom:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: kojaqom-crm
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATA_DIR: /app/data
+      ATTACHMENTS_DIR: /app/storage/attachments
+      COOKIE_SAMESITE: lax
+      ENABLE_FRAME_DENY: "true"
+    volumes:
+      - kojaqom_data:/app/data
+      - kojaqom_attachments:/app/storage/attachments
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  kojaqom_data:
+  kojaqom_attachments:

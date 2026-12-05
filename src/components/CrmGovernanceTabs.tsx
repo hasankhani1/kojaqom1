@@ -28,6 +28,8 @@ interface StaffRow {
   name: string;
   email: string;
   role: CrmRole;
+  steward_organization_id?: number | null;
+  steward_organization_name?: string | null;
   is_active: boolean;
   totp_enabled: boolean;
   requires_2fa: boolean;
@@ -35,17 +37,44 @@ interface StaffRow {
   created_at: string;
 }
 
+interface OrgOption {
+  id: number;
+  name_fa: string;
+}
+
+const ASSIGNABLE_STAFF_ROLES: CrmRole[] = [
+  'content_manager',
+  'researcher',
+  'translator',
+  'media_editor',
+  'sales',
+  'support',
+  'editor',
+  'steward',
+];
+
 export function StaffManagementTab({ user, locale, onFeedback }: TabProps) {
   const [items, setItems] = useState<StaffRow[]>([]);
+  const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'sales' as CrmRole });
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role: 'sales' as CrmRole,
+    steward_organization_id: '' as string,
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const load = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch<{ items: StaffRow[] }>('/api/admin/staff');
-      setItems(res.items);
+      const [staffRes, regRes] = await Promise.all([
+        apiFetch<{ items: StaffRow[] }>('/api/admin/staff'),
+        apiFetch<{ organizations?: OrgOption[] }>('/api/admin/field-registry').catch(() => ({ organizations: [] })),
+      ]);
+      setItems(staffRes.items);
+      setOrgs(regRes.organizations || []);
     } catch (e) {
       onFeedback(e instanceof Error ? e.message : 'خطا در دریافت لیست کارکنان');
     } finally {
@@ -62,12 +91,21 @@ export function StaffManagementTab({ user, locale, onFeedback }: TabProps) {
     e.preventDefault();
     setSubmitting(true);
     try {
+      const payload: Record<string, unknown> = {
+        name: form.name,
+        email: form.email,
+        password: form.password,
+        role: form.role,
+      };
+      if (form.role === 'steward' && form.steward_organization_id) {
+        payload.steward_organization_id = Number(form.steward_organization_id);
+      }
       const res = await apiFetch<{ message: string }>('/api/admin/staff', {
         method: 'POST',
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
       onFeedback(res.message);
-      setForm({ name: '', email: '', password: '', role: 'sales' });
+      setForm({ name: '', email: '', password: '', role: 'sales', steward_organization_id: '' });
       await load();
     } catch (e) {
       onFeedback(e instanceof Error ? e.message : 'خطا در ایجاد کارمند');
@@ -148,16 +186,34 @@ export function StaffManagementTab({ user, locale, onFeedback }: TabProps) {
               className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
             >
               {user.role === 'owner_admin' && <option value="manager">{labelOf('crm_role', 'manager')}</option>}
-              <option value="sales">{labelOf('crm_role', 'sales')}</option>
-              <option value="support">{labelOf('crm_role', 'support')}</option>
-              <option value="editor">{labelOf('crm_role', 'editor')}</option>
+              {ASSIGNABLE_STAFF_ROLES.map((r) => (
+                <option key={r} value={r}>{labelOf('crm_role', r)}</option>
+              ))}
             </select>
           </div>
+          {form.role === 'steward' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <select
+                required
+                value={form.steward_organization_id}
+                onChange={(e) => setForm({ ...form, steward_organization_id: e.target.value })}
+                className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="">انتخاب نهاد متولی (الزامی برای نقش steward)...</option>
+                {orgs.map((o) => (
+                  <option key={o.id} value={String(o.id)}>{o.name_fa}</option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 self-center">
+                متولی هر نهاد فقط به مکان‌های زیرمجموعه همان نهاد دسترسی پیشنهادی دارد و مجاز به انتشار مستقیم نیست.
+              </p>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs text-slate-500">
               {locale === 'fa'
-                ? 'رمز عبور با Argon2id هش می‌شود. برای manager و نقش‌های دارای دسترسی تنظیمات یا پرداخت، 2FA اجباری است.'
-                : 'Passwords use Argon2id. TOTP 2FA is mandatory for manager, owner_admin, and privileged roles.'}
+                ? 'رمز عبور با Argon2id هش می‌شود. برای manager، owner_admin، content_manager و نقش‌های دارای دسترسی تنظیمات، پرداخت یا انتشار مکان، 2FA اجباری است.'
+                : 'Passwords use Argon2id. TOTP 2FA is mandatory for owner_admin, manager, content_manager, and roles with settings, payment, or place.publish permissions.'}
             </p>
             <button
               type="submit"
@@ -209,10 +265,13 @@ export function StaffManagementTab({ user, locale, onFeedback }: TabProps) {
                             className="px-2 py-1 border border-slate-200 rounded-md bg-white text-xs"
                           >
                             {user.role === 'owner_admin' && <option value="manager">manager</option>}
-                            <option value="sales">sales</option>
-                            <option value="support">support</option>
-                            <option value="editor">editor</option>
+                            {ASSIGNABLE_STAFF_ROLES.map((r) => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
                           </select>
+                        )}
+                        {row.steward_organization_name && (
+                          <div className="text-[11px] text-teal-800 mt-0.5">{row.steward_organization_name}</div>
                         )}
                       </td>
                       <td className="py-3 px-2">
@@ -288,6 +347,7 @@ interface RbacCatalogItem {
   key: string;
   group: string;
   label_fa: string;
+  label_ar?: string;
   label_en: string;
   managerOrAboveOnly?: boolean;
   ownerAdminOnly?: boolean;
@@ -327,7 +387,7 @@ export function RbacMatrixTab({ locale, onFeedback }: TabProps) {
   }, []);
 
   const togglePerm = (role: CrmRole, permKey: string) => {
-    if (!canEdit || role === 'owner_admin' || role === 'owner') return;
+    if (!canEdit || role === 'owner_admin' || role === 'owner' || role === 'steward') return;
     const current = new Set(matrix[role] || []);
     if (current.has(permKey)) current.delete(permKey);
     else current.add(permKey);
@@ -352,11 +412,19 @@ export function RbacMatrixTab({ locale, onFeedback }: TabProps) {
   };
 
   const isCellLocked = (role: CrmRole, perm: RbacCatalogItem): boolean => {
-    if (role === 'owner_admin' || role === 'owner') return true;
+    if (role === 'owner_admin' || role === 'owner' || role === 'steward') return true;
     if (perm.ownerAdminOnly) return true;
-    if (perm.key === 'portal.access') return true;
-    const belowManager = role === 'sales' || role === 'support' || role === 'editor';
-    if (belowManager && (perm.managerOrAboveOnly || perm.key.startsWith('settings.') || perm.key.startsWith('user.') || perm.key.startsWith('payment.') || perm.key.startsWith('rbac.'))) {
+    if (perm.key === 'portal.access' || perm.key === 'steward.suggest') return true;
+    const belowManager = role !== 'manager';
+    if (
+      belowManager &&
+      (perm.managerOrAboveOnly ||
+        perm.key.startsWith('settings.') ||
+        perm.key.startsWith('user.') ||
+        perm.key.startsWith('payment.') ||
+        perm.key.startsWith('rbac.') ||
+        perm.key.startsWith('secrets.'))
+    ) {
       return true;
     }
     return false;
@@ -393,7 +461,7 @@ export function RbacMatrixTab({ locale, onFeedback }: TabProps) {
               {roles.map((r) => (
                 <th key={r} className="py-2.5 px-2 text-center whitespace-nowrap">
                   <div className="font-bold text-slate-900">{r}</div>
-                  {canEdit && r !== 'owner_admin' && r !== 'owner' && (
+                  {canEdit && r !== 'owner_admin' && r !== 'owner' && r !== 'steward' && (
                     <button
                       type="button"
                       disabled={savingRole === r}
@@ -412,7 +480,7 @@ export function RbacMatrixTab({ locale, onFeedback }: TabProps) {
               <tr key={perm.key} className="hover:bg-slate-50/70">
                 <td className="py-2 px-2">
                   <div className="font-semibold text-slate-900">
-                    {locale === 'fa' ? perm.label_fa : perm.label_en}
+                    {locale === 'ar' ? perm.label_ar || perm.label_fa : locale === 'en' ? perm.label_en : perm.label_fa}
                   </div>
                   <div className="font-mono text-[11px] text-slate-500" dir="ltr">
                     {perm.key}
@@ -643,7 +711,7 @@ export function SecretsVaultTab({ user, locale, onFeedback }: TabProps) {
 // ============================================================================
 
 interface CrmSettingsModel {
-  default_locale: 'fa' | 'en';
+  default_locale: 'fa' | 'ar' | 'en';
   payment_default_gateway: 'zarinpal' | 'zibal';
   payment_sandbox_mode: boolean;
   sms_provider: 'kavenegar' | 'melipayamak' | 'farazsms' | 'ghasedak' | 'custom_http';
@@ -797,11 +865,12 @@ export function CrmSystemSettingsCard({ user, onFeedback }: { user: AuthUser; on
           <label className="block font-semibold text-slate-700 mb-1">زبان پیش‌فرض پنل</label>
           <select
             value={cfg.default_locale}
-            onChange={(e) => setCfg({ ...cfg, default_locale: e.target.value as 'fa' | 'en' })}
+            onChange={(e) => setCfg({ ...cfg, default_locale: e.target.value as 'fa' | 'ar' | 'en' })}
             className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
           >
             <option value="fa">فارسی (راست‌چین + تاریخ شمسی)</option>
-            <option value="en">English (Ready)</option>
+            <option value="ar">العربية (راست‌چین + تاریخ هجری)</option>
+            <option value="en">English (LTR + Gregorian)</option>
           </select>
         </div>
       </div>

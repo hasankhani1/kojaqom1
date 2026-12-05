@@ -5,14 +5,20 @@ import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { startPhase5BackgroundWorkers } from './server/automation.ts';
 import { runMaintenanceSweep } from './server/db.ts';
-import { attachOptionalAuth, securityHeaders } from './server/middleware.ts';
+import { logger, requestLogger } from './server/logger.ts';
+import { getHealthStatus } from './server/maintenance.ts';
+import { attachOptionalAuth, noStoreCache, securityHeaders } from './server/middleware.ts';
 import { runPaymentRecoveryCycle } from './server/payments.ts';
 import { adminRouter } from './server/routes/admin.ts';
 import { authRouter } from './server/routes/auth.ts';
+import { publicCityLifeRouter, stewardSuggestionsRouter } from './server/routes/cityLife.ts';
 import { paymentCallbackRouter } from './server/routes/crmPhase3.ts';
 import { attachmentDownloadRouter } from './server/routes/crmPhase4.ts';
+import { publicFieldRegistryRouter, stewardRouter } from './server/routes/fieldRegistry.ts';
+import { publicKnowledgeRouter } from './server/routes/knowledge.ts';
 import { portalRouter } from './server/routes/portal.ts';
 import { publicRouter } from './server/routes/public.ts';
+import { seoRouter } from './server/routes/seo.ts';
 import { seedIfEmpty } from './server/seed.ts';
 
 async function startServer() {
@@ -33,22 +39,48 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.use(securityHeaders);
+  app.use(requestLogger);
   app.use(cookieParser());
   app.use(express.json({ limit: '12mb' }));
   app.use(express.urlencoded({ extended: false, limit: '256kb' }));
   app.use(attachOptionalAuth);
+
+  // Health probe (no secrets exposed)
+  app.get('/healthz', noStoreCache, (_req, res) => {
+    const status = getHealthStatus();
+    res.status(status.ok ? 200 : 503).json(status);
+  });
+
+  // Machine-readable OpenAPI 3.1 spec
+  app.get('/api/openapi.json', (_req, res) => {
+    const specPath = path.resolve(process.cwd(), 'docs/openapi.json');
+    if (fs.existsSync(specPath)) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.sendFile(specPath);
+    } else {
+      res.status(404).json({ error: 'فایل OpenAPI یافت نشد.' });
+    }
+  });
 
   // Serve self-hosted fonts, Qom images, Leaflet vendor assets & uploaded images
   const publicDir = path.resolve(process.cwd(), 'public');
   app.use('/assets', express.static(path.join(publicDir, 'assets'), { maxAge: '7d' }));
   app.use('/uploads', express.static(path.join(publicDir, 'uploads'), { maxAge: '1d' }));
 
+  // Serve SEO XML Sitemap & robots.txt
+  app.use(seoRouter);
+
   // Standalone REST APIs
   app.use('/api/auth', authRouter);
   app.use('/api/payments', paymentCallbackRouter);
   app.use('/api/attachments', attachmentDownloadRouter);
   app.use('/api/portal', portalRouter);
+  app.use('/api/steward', stewardRouter);
+  app.use('/api/steward', stewardSuggestionsRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api', publicFieldRegistryRouter);
+  app.use('/api', publicKnowledgeRouter);
+  app.use('/api', publicCityLifeRouter);
   app.use('/api', publicRouter);
 
   // Return JSON 404 for unknown API routes
@@ -77,11 +109,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`KojaQom Standalone Server v3.0.0 listening on http://0.0.0.0:${PORT}`);
+    logger.info('server_started', { port: PORT, env: isProd ? 'production' : 'development', version: '3.0.0' });
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start KojaQom server:', err);
+  logger.error('server_start_failed', { error: err instanceof Error ? err.message : String(err) });
   process.exit(1);
 });
