@@ -676,12 +676,6 @@ export function PlaceDetailPage() {
               >
                 {isKnowledge ? 'گزارش خطای سریع' : 'اصلاح اطلاعات (آدرس/تلفن)'}
               </button>
-              <Link
-                to={`/track?place_id=${place.id}&place_title=${encodeURIComponent(place.title)}`}
-                className="px-3.5 py-2 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg"
-              >
-                ثبت پیشنهاد اصلاح با کد رهگیری
-              </Link>
 
               {/* Commercial violation report & ownership claim are strictly for Commercial Layer (NEVER on Knowledge/Sacred pages) */}
               {allowCommercialAds && (

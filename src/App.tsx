@@ -21,7 +21,6 @@ import { AdminCrmPage } from './pages/AdminCrmPage';
 import { RoutesAndPlannerPage } from './pages/RoutesAndPlannerPage';
 import { EventsCalendarPage } from './pages/EventsCalendarPage';
 import { CollectionDetailPage, ReferencePage } from './pages/ReferencePage';
-import { TrackSuggestionPage } from './pages/TrackSuggestionPage';
 import { StewardPortalPage } from './pages/StewardPortalPage';
 
 export function App() {
@@ -46,7 +45,6 @@ export function App() {
             <Route path="/events/:slug" element={<EventsCalendarPage />} />
             <Route path="/collections/:slug" element={<CollectionDetailPage />} />
             <Route path="/reference" element={<ReferencePage />} />
-            <Route path="/track" element={<TrackSuggestionPage />} />
             <Route path="/steward" element={<StewardPortalPage />} />
             <Route path="/map" element={<MapExplorerPage />} />
             <Route path="/offers" element={<OffersPage />} />

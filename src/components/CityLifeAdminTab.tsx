@@ -121,7 +121,7 @@ export function CityLifeAdminTab({ permissions }: { permissions: string[] }) {
               }`}
             >
               <MessageSquareMore className="w-3.5 h-3.5" />
-              صف پیشنهادهای مردمی و متولیان ({suggestions.length})
+              صف پیشنهادهای متولیان و اصلاحات ({suggestions.length})
             </button>
           )}
           <button
@@ -223,7 +223,7 @@ export function CityLifeAdminTab({ permissions }: { permissions: string[] }) {
                       type="text"
                       value={replyDrafts[s.id] ?? s.public_response ?? ''}
                       onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))}
-                      placeholder="پاسخ عمومی تحریریه (در صفحه /track نمایش داده می‌شود)..."
+                      placeholder="پاسخ تحریریه برای این درخواست..."
                       className="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
                     />
                     <div className="flex items-center gap-1.5 shrink-0">

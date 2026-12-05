@@ -653,21 +653,21 @@ export function HomePage() {
               </span>
               <h2 className="text-xl sm:text-2xl font-extrabold text-stone-900">اطلاعاتی برای اصلاح یا تکمیل دارید؟</h2>
               <p className="text-sm text-stone-600 leading-relaxed">
-                اگر ساعت بازدید، آدرس یا جزئیات مکانی در قم تغییر کرده یا مکان ارزشمندی را می‌شناسید، با کد رهگیری رسمی به تحریریه کجاقم اطلاع دهید.
+                اگر ساعت بازدید، آدرس یا جزئیات مکانی در قم تغییر کرده، از طریق دکمهٔ گزارش خطا در صفحهٔ هر مکان یا ارتباط با تحریریه به ما اطلاع دهید.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Link
-                to="/track"
+                to="/steward"
                 className="px-5 py-2.5 bg-teal-800 hover:bg-teal-900 text-white text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
               >
-                ثبت پیشنهاد اصلاح و پیگیری
+                پرتال متولیان نهادها
               </Link>
               <Link
-                to="/steward"
+                to="/contact"
                 className="px-5 py-2.5 border border-stone-300 hover:border-stone-500 text-stone-800 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
               >
-                پرتال متولیان نهادها
+                تماس با تحریریه
               </Link>
             </div>
           </div>

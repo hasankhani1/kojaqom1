@@ -209,11 +209,11 @@ export function Layout() {
                 ثبت کسب‌وکار
               </Link>
               <Link
-                to="/track"
+                to="/contact"
                 onClick={() => setMobileOpen(false)}
                 className="px-3 py-2 text-center text-xs font-semibold rounded-lg border border-slate-200 text-slate-700"
               >
-                پیشنهاد و پیگیری
+                تماس با ما
               </Link>
             </div>
           </div>
@@ -263,7 +263,6 @@ export function Layout() {
             <h4 className="text-sm font-bold text-white mb-3">خدمات کسب‌وکار و مشارکت</h4>
             <ul className="space-y-2 text-sm text-slate-400">
               <li><Link to="/online" className="hover:text-white transition-colors">کسب‌وکارهای آنلاین و تخفیف‌ها</Link></li>
-              <li><Link to="/track" className="hover:text-white transition-colors">پیشنهاد اصلاح و پیگیری کد رهگیری</Link></li>
               <li><Link to="/steward" className="hover:text-white transition-colors">پرتال متولیان نهادهای قم</Link></li>
               <li><Link to="/portal" className="hover:text-white transition-colors">ورود به پنل کسب‌وکار</Link></li>
               <li><Link to="/admin" className="hover:text-white transition-colors">میز تحریریه و مدیریت CRM</Link></li>

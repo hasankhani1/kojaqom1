@@ -49,10 +49,15 @@ const registerSchema = z.object({
   brand_name: z.string().trim().max(120).optional(),
 });
 
-const loginSchema = z.object({
-  email: z.string().trim().email().max(150),
-  password: z.string().min(1).max(128),
-});
+const loginSchema = z
+  .object({
+    email: z.string().trim().email().max(150).optional(),
+    mobile: z.string().trim().min(10).max(20).optional(),
+    password: z.string().min(1).max(128),
+  })
+  .refine((v) => Boolean(v.email || v.mobile), {
+    message: 'نشانی ایمیل یا شماره موبایل معتبر و رمز عبور الزامی است.',
+  });
 
 const totpCodeSchema = z.object({
   token: z.string().min(20),
@@ -195,6 +200,17 @@ authRouter.post('/register', rateLimit('auth_register', 8, 15 * 60 * 1000), (req
     return;
   }
 
+  if (phone) {
+    const mobileE164 = normalizeIranMobileE164(phone);
+    const existingPhone = db
+      .prepare(`SELECT id FROM users WHERE phone = ? OR (mobile_e164 IS NOT NULL AND mobile_e164 = ?) LIMIT 1`)
+      .get(phone, mobileE164 || '');
+    if (existingPhone) {
+      res.status(409).json({ error: 'امکان ثبت‌نام با این مشخصات وجود ندارد. در صورت داشتن حساب، وارد شوید.' });
+      return;
+    }
+  }
+
   const pwHash = hashPassword(parsed.data.password);
   const role = accountType === 'owner' ? 'owner' : 'citizen';
 
@@ -245,18 +261,24 @@ authRouter.post('/register', rateLimit('auth_register', 8, 15 * 60 * 1000), (req
 async function handlePasswordLogin(req: AuthedRequest, res: import('express').Response, staffOnly: boolean) {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'نشانی ایمیل معتبر و رمز عبور الزامی است.' });
+    res.status(400).json({ error: 'نشانی ایمیل یا شماره موبایل معتبر و رمز عبور الزامی است.' });
     return;
   }
 
-  const email = parsed.data.email.toLowerCase();
+  const email = parsed.data.email ? parsed.data.email.toLowerCase() : '';
+  const rawMobile = parsed.data.mobile || '';
   const password = parsed.data.password;
   const clientIp = getClientIp(req);
+
+  if (staffOnly && !email) {
+    res.status(400).json({ error: 'ورود کارکنان فقط با نشانی ایمیل و رمز عبور مجاز است.' });
+    return;
+  }
 
   // Environment-configured owner_admin override (always overrides any claimed fallback hash)
   const envAdminPass = (process.env.ADMIN_PASSCODE || '').trim();
   const envAdminEmail = (process.env.ADMIN_EMAIL || 'admin@kojaqom.ir').trim().toLowerCase();
-  if (envAdminPass.length >= 10 && email === envAdminEmail) {
+  if (email && envAdminPass.length >= 10 && email === envAdminEmail) {
     const passBuf = Buffer.from(password);
     const envBuf = Buffer.from(envAdminPass);
     const matches = passBuf.length === envBuf.length && crypto.timingSafeEqual(passBuf, envBuf);
@@ -288,22 +310,48 @@ async function handlePasswordLogin(req: AuthedRequest, res: import('express').Re
     }
   }
 
-  const row = db.prepare(`
-    SELECT id, password_hash, role, is_active, failed_login_attempts, locked_until
-    FROM users WHERE email = ?
-  `).get(email) as
-    | {
-        id: number;
-        password_hash: string;
-        role: string;
-        is_active: number;
-        failed_login_attempts: number;
-        locked_until: string | null;
-      }
-    | undefined;
+  type UserLoginRow = {
+    id: number;
+    email: string;
+    password_hash: string;
+    role: string;
+    is_active: number;
+    failed_login_attempts: number;
+    locked_until: string | null;
+  };
+
+  let row: UserLoginRow | undefined;
+  let auditActorLabel = email;
+
+  if (email) {
+    row = db.prepare(`
+      SELECT id, email, password_hash, role, is_active, failed_login_attempts, locked_until
+      FROM users WHERE email = ?
+    `).get(email) as UserLoginRow | undefined;
+  } else {
+    const localMobile = normalizeIranMobile(rawMobile);
+    const mobileE164 = normalizeIranMobileE164(rawMobile);
+    if (!localMobile || !mobileE164) {
+      res.status(400).json({ error: 'فرمت شماره موبایل معتبر نیست (مثال: 09123456789).' });
+      return;
+    }
+    auditActorLabel = maskMobileNumber(mobileE164);
+    row = db.prepare(`
+      SELECT id, email, password_hash, role, is_active, failed_login_attempts, locked_until
+      FROM users
+      WHERE (mobile_e164 = ? AND mobile_verified = 1) OR phone = ?
+      ORDER BY mobile_verified DESC, id ASC
+      LIMIT 1
+    `).get(mobileE164, localMobile) as UserLoginRow | undefined;
+
+    if (row && isStaffRole(row.role)) {
+      res.status(403).json({ error: 'کارکنان سامانه باید با ایمیل و رمز عبور + تایید دومرحله‌ای وارد شوند.' });
+      return;
+    }
+  }
 
   if (!row) {
-    res.status(401).json({ error: 'ایمیل یا رمز عبور اشتباه است.' });
+    res.status(401).json({ error: email ? 'ایمیل یا رمز عبور اشتباه است.' : 'شماره موبایل یا رمز عبور اشتباه است.' });
     return;
   }
 
@@ -326,7 +374,7 @@ async function handlePasswordLogin(req: AuthedRequest, res: import('express').Re
     logAudit({
       actorUserId: row.id,
       actorRole: row.role,
-      actorName: email,
+      actorName: auditActorLabel,
       action: 'auth_login_failed',
       refType: 'user',
       refId: row.id,
@@ -334,7 +382,7 @@ async function handlePasswordLogin(req: AuthedRequest, res: import('express').Re
       ip: clientIp,
     });
 
-    res.status(401).json({ error: 'ایمیل یا رمز عبور اشتباه است.' });
+    res.status(401).json({ error: email ? 'ایمیل یا رمز عبور اشتباه است.' : 'شماره موبایل یا رمز عبور اشتباه است.' });
     return;
   }
 

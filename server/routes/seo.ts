@@ -41,7 +41,6 @@ seoRouter.get('/sitemap.xml', (req, res) => {
     '/map',
     '/offers',
     '/magazine',
-    '/track',
     '/about',
     '/contact',
   ];

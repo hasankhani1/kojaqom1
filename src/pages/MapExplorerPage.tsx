@@ -72,17 +72,11 @@ export function MapExplorerPage() {
             نمایش {faNum(filtered.length)} نقطه فعال روی نقشه قم (تفکیک لایهٔ دانش شهر و خدمات شهری)
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {geoMsg && <span className="text-xs text-teal-800 font-medium">{geoMsg}</span>}
-          <a
-            href={`/api/places/geojson${selectedKinds.length ? `?kind=${encodeURIComponent(selectedKinds.join(','))}` : ''}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs font-semibold text-slate-600 hover:text-teal-800 underline"
-          >
-            خروجی استاندارد GeoJSON
-          </a>
-        </div>
+        {geoMsg && (
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-teal-800 font-medium">{geoMsg}</span>
+          </div>
+        )}
       </div>
 
       {/* Multi-layer Kind Toggles */}

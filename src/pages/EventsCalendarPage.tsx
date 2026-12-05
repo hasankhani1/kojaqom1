@@ -161,16 +161,6 @@ export function EventsCalendarPage() {
               <ArrowRight className="w-4 h-4" />
               بازگشت به تقویم رویدادهای قم
             </Link>
-            {activeEvent && (
-              <a
-                href={`/api/events/${encodeURIComponent(activeEvent.slug)}/ics`}
-                download={`kojaqom-${activeEvent.slug}.ics`}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-800 hover:bg-teal-900 text-white text-sm font-semibold transition"
-              >
-                <CalendarPlus className="w-4 h-4" />
-                افزودن به تقویم (.ics)
-              </a>
-            )}
           </div>
 
           {loadingDetail ? (
@@ -193,12 +183,23 @@ export function EventsCalendarPage() {
                 </div>
               </div>
               <div className="p-6 sm:p-8 space-y-5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-semibold text-teal-800 bg-teal-50/70 border border-teal-100 rounded-lg px-3.5 py-2.5">
-                  <span>شمسی: {activeEvent.jalali_date}</span>
-                  {activeEvent.hijri_date && <span>قمری: {activeEvent.hijri_date}</span>}
-                  <span dir="ltr" className="text-slate-600 font-normal">
-                    {activeEvent.gregorian_date}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-teal-800 bg-teal-50/70 border border-teal-100 rounded-lg px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>شمسی: {activeEvent.jalali_date}</span>
+                    {activeEvent.hijri_date && <span>قمری: {activeEvent.hijri_date}</span>}
+                    <span dir="ltr" className="text-slate-600 font-normal">
+                      {activeEvent.gregorian_date}
+                    </span>
+                  </div>
+                  <a
+                    href={`/api/events/${encodeURIComponent(activeEvent.slug)}/ics`}
+                    download={`kojaqom-${activeEvent.slug}.ics`}
+                    title="افزودن به تقویم (.ics)"
+                    aria-label="افزودن به تقویم (.ics)"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white hover:bg-teal-100 border border-teal-200 text-base leading-none transition shrink-0"
+                  >
+                    📅
+                  </a>
                 </div>
 
                 <div className="space-y-2">

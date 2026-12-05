@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { startPhase5BackgroundWorkers } from './server/automation.ts';
-import { runMaintenanceSweep } from './server/db.ts';
+import { db, runMaintenanceSweep } from './server/db.ts';
 import { logger, requestLogger } from './server/logger.ts';
 import { getHealthStatus } from './server/maintenance.ts';
 import { attachOptionalAuth, noStoreCache, securityHeaders } from './server/middleware.ts';
@@ -23,6 +23,11 @@ import { seedIfEmpty } from './server/seed.ts';
 
 async function startServer() {
   seedIfEmpty();
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // ignore for :memory:
+  }
 
   if (process.env.NODE_ENV !== 'test') {
     const recoveryTimer = setInterval(() => {
@@ -108,9 +113,37 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     logger.info('server_started', { port: PORT, env: isProd ? 'production' : 'development', version: '3.0.0' });
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('server_shutting_down', { signal });
+    httpServer.close(() => {
+      try {
+        db.pragma('wal_checkpoint(TRUNCATE)');
+        db.close();
+      } catch {
+        // ignore
+      }
+      process.exit(0);
+    });
+    setTimeout(() => {
+      try {
+        db.pragma('wal_checkpoint(TRUNCATE)');
+        db.close();
+      } catch {
+        // ignore
+      }
+      process.exit(0);
+    }, 3000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

@@ -20,12 +20,92 @@ if (dbPath !== ':memory:') {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 }
 
-export const db = new Database(dbPath);
-if (dbPath !== ':memory:') {
-  db.pragma('journal_mode = WAL');
+function quarantineFile(filePath: string, suffix: string): void {
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.renameSync(filePath, `${filePath}.${suffix}`);
+    }
+  } catch {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+  }
 }
-db.pragma('foreign_keys = ON');
-db.pragma('busy_timeout = 5000');
+
+function configureAndVerifyDb(conn: Database.Database, targetPath: string): void {
+  if (targetPath !== ':memory:') {
+    conn.pragma('journal_mode = WAL');
+    conn.pragma('synchronous = NORMAL');
+  }
+  conn.pragma('foreign_keys = ON');
+  conn.pragma('busy_timeout = 5000');
+  if (targetPath !== ':memory:') {
+    const check = conn.pragma('quick_check(1)', { simple: true });
+    if (check !== 'ok') {
+      throw Object.assign(new Error(`SQLite integrity check failed: ${String(check)}`), { code: 'SQLITE_CORRUPT' });
+    }
+  }
+}
+
+function openDatabaseSafely(targetPath: string): Database.Database {
+  if (targetPath === ':memory:') {
+    const mem = new Database(':memory:');
+    configureAndVerifyDb(mem, ':memory:');
+    return mem;
+  }
+
+  let conn: Database.Database | null = null;
+  try {
+    conn = new Database(targetPath);
+    configureAndVerifyDb(conn, targetPath);
+    return conn;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    const isCorrupt = code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB' || /malformed|corrupt|not a database/i.test(msg);
+    if (conn) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    if (!isCorrupt) throw err;
+
+    const suffix = `corrupt-${Date.now()}`;
+    console.warn(`[db] Detected corrupted SQLite state (${msg}); attempting WAL sidecar recovery...`);
+    quarantineFile(`${targetPath}-wal`, suffix);
+    quarantineFile(`${targetPath}-shm`, suffix);
+
+    try {
+      conn = new Database(targetPath);
+      configureAndVerifyDb(conn, targetPath);
+      console.warn('[db] Recovered main SQLite file after quarantining corrupted WAL/SHM sidecars.');
+      return conn;
+    } catch (retryErr) {
+      if (conn) {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+      }
+      console.warn(
+        `[db] Main SQLite file is also corrupted (${retryErr instanceof Error ? retryErr.message : String(retryErr)}); quarantining and recreating clean database.`
+      );
+      quarantineFile(targetPath, suffix);
+      quarantineFile(`${targetPath}-wal`, `${suffix}-2`);
+      quarantineFile(`${targetPath}-shm`, `${suffix}-2`);
+      const fresh = new Database(targetPath);
+      configureAndVerifyDb(fresh, targetPath);
+      return fresh;
+    }
+  }
+}
+
+export const db = openDatabaseSafely(dbPath);
 
 export function getDataDirPath(): string {
   return defaultDataDir;
